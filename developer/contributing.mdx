@@ -1,0 +1,135 @@
+---
+title: "Contributing to ESP-Drone"
+description: "How to contribute code, report bugs, and extend the ESP-Drone firmware with new sensors, flight controllers, or hardware platform support."
+---
+
+ESP-Drone has been in limited-support mode since December 2022, but pull requests are still welcomed and reviewed. The project is licensed under **GPL-3.0**, so all contributions must be compatible with that license. This page explains how to submit a pull request, and how to extend the firmware with new sensor drivers, flight controllers, or hardware platform support.
+
+## Quick links
+
+<CardGroup cols={3}>
+  <Card title="GitHub repository" icon="github" href="https://github.com/espressif/esp-drone">
+    Browse the source, open pull requests, and view the issue tracker.
+  </Card>
+  <Card title="Bug reports" icon="bug" href="https://github.com/espressif/esp-drone/issues">
+    Open a GitHub issue to report bugs or request features.
+  </Card>
+  <Card title="Espressif forum" icon="comments" href="https://esp32.com">
+    Ask questions and discuss the project on the Espressif community forum.
+  </Card>
+</CardGroup>
+
+## How to contribute
+
+1. Fork `espressif/esp-drone` on GitHub.
+2. Create a feature or fix branch from `master`.
+3. Make your changes, ensuring the project still builds cleanly with `idf.py build`.
+4. Open a pull request against `espressif/esp-drone:master`.
+
+Keep pull requests focused: one logical change per PR makes review faster and reduces the chance of conflicts.
+
+## Third-party components
+
+Two third-party components are already included in the project:
+
+| Component | License | Origin | Commit |
+|---|---|---|---|
+| `core/crazyflie` | GPL-3.0 | [Crazyflie firmware](https://github.com/bitcraze/crazyflie-firmware/tree/2021.01) | `tag_2021_01` `b448553` |
+| `lib/dsp_lib` | See repo | [esp32-lin](https://github.com/whyengineer/esp32-lin/tree/master/components/dsp_lib) | `6fa39f4c` |
+
+Any new dependency must carry a GPL-3.0-compatible license.
+
+## Extension guides
+
+<AccordionGroup>
+
+<Accordion title="Adding a new sensor driver">
+
+### File location
+
+Place the driver in the appropriate sub-directory under `components/drivers/`:
+
+- **I2C sensors:** `components/drivers/i2c_devices/<sensor_name>/`
+- **SPI sensors:** `components/drivers/spi_devices/<sensor_name>/`
+
+Follow the file structure conventions from the [esp-iot-solution](https://github.com/espressif/esp-iot-solution) driver layout used by the existing drivers (e.g., `mpu6050/`, `pmw3901/`).
+
+### Registering the sensor with the kernel
+
+The Crazyflie HAL uses a compile-time dispatch table. To register a new sensor:
+
+1. Create an implementation file in `components/core/crazyflie/hal/src/`, following the pattern of `sensors_mpu6050_hm5883L_ms5611.c`.
+2. Implement the `sensorsImplementation_t` interface (declared in `hal/interface/sensors.h`), providing at minimum `init`, `test`, and `areCalibrated` callbacks.
+3. Guard the new implementation with a `#ifdef SENSOR_INCLUDED_<NAME>` preprocessor block, consistent with the enum counting pattern used in `sensors.c`:
+
+```c
+typedef enum {
+  /* existing entries … */
+
+  #ifdef SENSOR_INCLUDED_MYNEWSENSOR
+  SensorImplementation_mynewsensor,
+  #endif
+
+  SensorImplementation_COUNT,
+} SensorImplementation_t;
+```
+
+4. Add the corresponding `SENSOR_INCLUDED_<NAME>` Kconfig symbol to `components/config/` so the sensor can be selected via `idf.py menuconfig`.
+
+</Accordion>
+
+<Accordion title="Adding a new flight controller">
+
+The controller module in `components/core/crazyflie/modules/src/controller.c` selects the active controller at runtime through a function-pointer table.
+
+To add a new controller:
+
+1. Create `controller_<name>.c` in `components/core/crazyflie/modules/src/`, implementing the three required callbacks:
+   - `init(void)` — one-time initialisation.
+   - `test(void) → bool` — self-test; return `true` if healthy.
+   - `update(control_t*, setpoint_t*, sensorData_t*, state_t*, uint32_t tick)` — called every stabiliser tick.
+
+2. Add the new entry to the `controllerFunctions[]` array in `controller.c`, at the position matching the new `ControllerType` enum value.
+
+3. Select the controller at startup by calling:
+
+```c
+controllerInit(ControllerType_MyNew);
+```
+
+or expose a Kconfig option so it can be chosen via `menuconfig`.
+
+</Accordion>
+
+<Accordion title="Adding a new hardware platform">
+
+Platform-specific initialisation lives in `components/platform/`. Two platforms ship with the project:
+
+| File | Platform |
+|---|---|
+| `platform_esp32.c` | ESP-Drone ESP32 hardware |
+| `platform_cf2.c` | Crazyflie 2.x hardware |
+
+To add support for a new board:
+
+1. Create `platform_<boardname>.c` in `components/platform/`.
+2. Implement the `platformInit()` function, which performs board-specific GPIO setup, sensor power-on sequencing, and any hardware-revision detection.
+3. Add a platform detection branch in `platform.c` so `platformInit()` calls the correct implementation.
+4. Add the new `sdkconfig.defaults.<target>` file (if targeting a new ESP32 variant) with any necessary FreeRTOS or RF power defaults.
+
+</Accordion>
+
+</AccordionGroup>
+
+## Code style
+
+Contributions should follow the conventions used in the rest of the codebase:
+
+- **GCC packed structs** — use `__attribute__((packed))` for structs that map to wire formats or CRTP packets.
+- **Union types for dual-access** — use `union` when the same memory must be accessed as both named fields and an array (see `Axis3f`).
+- **Enum counting pattern** — end every conditionally compiled enum with a `_COUNT` sentinel member.
+- **`#ifdef` sensor guards** — all optional hardware must be guarded so the project builds without the hardware present.
+
+<Warning>
+The entire project is licensed under GPL-3.0. Any code you contribute — including new drivers, controllers, and platform files — must be compatible with GPL-3.0 and must not introduce proprietary dependencies.
+</Warning>

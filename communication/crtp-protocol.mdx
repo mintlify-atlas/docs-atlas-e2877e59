@@ -1,0 +1,96 @@
+---
+title: "CRTP protocol: ports, channels, and packet format"
+description: "Complete reference for the Crazy RealTime Protocol used by ESP-Drone: 32-byte packet structure, port allocation table, stateless design, and cflib integration."
+---
+
+ESP-Drone inherits the Crazy RealTime Protocol (CRTP) from the Crazyflie project. CRTP handles flight instruction delivery, telemetry passback, parameter management, and memory access — all over the UDP transport described in the [communication overview](/communication/overview). Its stateless design means no session setup is required; a client can send any command the moment the UDP link is established.
+
+## Protocol design
+
+CRTP is stateless: there is no handshake and no connection state. Any command packet can be sent at any time. For `log`, `param`, and `mem` commands, a Table of Contents (TOC) must first be downloaded from the drone so the host knows which variables are available and how they are encoded. The Python API (cflib) downloads the TOC automatically when it connects, ensuring all functions are available before user code runs.
+
+## Packet structure
+
+Every CRTP packet is exactly 32 bytes: a 1-byte header followed by 31 bytes of payload.
+
+```text
+ 7   6   5   4   3   2   1   0
++---+---+---+---+---+---+---+---+
+|     Port      |  Res. | Chan. |
++---+---+---+---+---+---+---+---+
+|            DATA 0             |
++---+---+---+---+---+---+---+---+
+:   :   :   :   :   :   :   :   :
++---+---+---+---+---+---+---+---+
+|            DATA 30            |
++---+---+---+---+---+---+---+---+
+```
+
+| Field | Byte | Bits | Description |
+|---|---|---|---|
+| Header | 0 | 0 – 1 | Target data channel |
+| Header | 0 | 2 – 3 | Reserved for transport layer |
+| Header | 0 | 4 – 7 | Target data port |
+| Data | 1 – 31 | 0 – 7 | Payload bytes |
+
+The **port** (bits 4–7) selects the firmware subsystem. The **channel** (bits 0–1) further disambiguates messages within that subsystem — for example, the logging port uses different channels for control commands versus log data.
+
+## Port allocation
+
+Each port maps to a specific firmware subsystem. Most subsystems are implemented as FreeRTOS tasks that block on their CRTP receive queue; incoming packets are routed by the link layer to the correct queue at interrupt time.
+
+| Port | Target | Purpose |
+|---|---|---|
+| 0 | Console | Read console text printed via `consoleprintf` |
+| 2 | Parameters | Get or set firmware parameters |
+| 3 | Commander | Send control setpoints for roll, pitch, yaw, and thrust |
+| 4 | Memory access | Access non-volatile memories (1-wire, I2C) |
+| 5 | Data logging | Configure log blocks; variables are sent back at a specified period |
+| 6 | Localization | Packets related to localization |
+| 7 | Generic setpoint | Send setpoints and control modes |
+| 13 | Platform | Miscellaneous platform control (power off, debug) |
+| 14 | Client-side debugging | UI debugging — exists only in the Python API, not in firmware |
+| 15 | Link layer | Control and query the communication link |
+
+<Note>
+  Port 14 (client-side debugging) is implemented entirely in cflib and has no corresponding firmware handler. Do not expect a response from the drone on this port.
+</Note>
+
+## How modules register on ports
+
+At startup, each firmware task and module calls into the communication link layer to register itself for a predefined port number. From that point on, the link layer inspects the port field of every incoming CRTP packet and enqueues it to the registered task's queue. Tasks block on their queue until a packet arrives, keeping CPU usage negligible when the link is idle.
+
+## cflib: Python client library
+
+cflib is the official Python package that implements the CRTP application-layer interface. It provides classes for each firmware port (commander, log, param, memory) and handles TOC download automatically on connection.
+
+<AccordionGroup>
+  <Accordion title="Official Crazyflie cflib">
+    The upstream library targets Crazyflie hardware but is the reference implementation for all CRTP ports.
+
+    - Repository: [bitcraze/crazyflie-lib-python](https://github.com/bitcraze/crazyflie-lib-python)
+    - Install: `pip install cflib`
+  </Accordion>
+  <Accordion title="ESP-Drone fork (esplane branch)">
+    A fork of cflib adapted for ESP-Drone's UDP transport instead of the Crazyflie USB/radio link.
+
+    - Repository: [qljz1993/crazyflie-lib-python](https://github.com/qljz1993/crazyflie-lib-python.git)
+    - Check out the `esplane` branch after cloning.
+
+    ```bash
+    git clone https://github.com/qljz1993/crazyflie-lib-python.git
+    git checkout esplane
+    pip install -e .
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## TOC requirement for log, param, and mem
+
+The `log` (port 5), `param` (port 2), and `mem` (port 4) subsystems use a Table of Contents to describe the available variables — their names, types, and identifiers. Without the TOC the host cannot construct valid packets for those ports.
+
+<Tip>
+  cflib downloads the TOC automatically when `cf.open_link()` is called. You do not need to manage TOC download manually unless you are building a custom client.
+</Tip>
+
+For full details on individual port message formats, see the upstream [CRTP — Communicate with Crazyflie](https://www.bitcraze.io/documentation/repository/crazyflie-firmware/master/functional-areas/crtp/) reference.

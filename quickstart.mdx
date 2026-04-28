@@ -1,81 +1,123 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
-icon: 'rocket'
+title: "Get started with ESP-Drone firmware"
+description: "Learn how to install ESP-IDF, clone the esp-drone repo, build for your target SoC, and flash firmware to your board in under 15 minutes."
 ---
 
-## Get started in three steps
+This guide walks you through every step needed to get ESP-Drone firmware running on your board — from installing the toolchain to seeing the drone respond over Wi-Fi. The entire process takes under 15 minutes on a machine with a working internet connection.
 
-Get your documentation site running locally and make your first customization.
+<Info>
+  ESP-Drone requires ESP-IDF `release/v5.0` specifically. Other branches may build but are not supported and can produce subtle runtime failures.
+</Info>
 
-### Step 1: Set up your local environment
+## Prerequisites
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+- A Linux, macOS, or Windows machine with Python 3.8 or later installed.
+- A USB cable to connect your board to your computer.
+- One of the supported boards: ESP32-S2-Drone V1.2, ESPlane-V2-S2, or ESPlane-FC-V1.
 
-### Step 2: Deploy your changes
+## Build and flash
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+<Steps>
+  <Step title="Install ESP-IDF release/v5.0">
+    Follow the official ESP-IDF Getting Started guide for the `release/v5.0` branch. Complete all setup steps and verify the installation by building one of the ESP-IDF example projects before continuing.
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    - Guide: [ESP-IDF Getting Started (release/v5.0)](https://docs.espressif.com/projects/esp-idf/en/release-v5.0/esp32s2/get-started/index.html)
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    <Tip>
+      Run `idf.py --version` after setup. You should see a version string beginning with `v5.0`.
+    </Tip>
+  </Step>
 
-### Step 3: Go live
+  <Step title="Clone the esp-drone repository">
+    ```bash
+    git clone https://github.com/espressif/esp-drone.git
+    ```
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    The repository contains the flight control kernel (ported from Crazyflie), hardware drivers organized by interface (I2C, SPI, GPIO), and DSP dependency libraries.
+  </Step>
+
+  <Step title="Set the target SoC">
+    Run `idf.py set-target` from the repository root, replacing `esp32s2` with your SoC:
+
+    ```bash
+    idf.py set-target esp32s2
+    ```
+
+    Supported targets and their default board selections:
+
+    | Target | Default board |
+    |--------|---------------|
+    | `esp32s2` | ESP32-S2-Drone V1.2 |
+    | `esp32s3` | ESP32-S2-Drone V1.2 |
+    | `esp32` | ESPlane-FC-V1 |
+
+    <Note>
+      Setting the target writes `sdkconfig` defaults for your board automatically. You do not need to manually select a board unless you are using non-default hardware.
+    </Note>
+  </Step>
+
+  <Step title="Configure (optional)">
+    For advanced hardware configuration — motor type, task stack sizes, sensor combinations — open the interactive menu:
+
+    ```bash
+    idf.py menuconfig
+    ```
+
+    Most users can skip this step. The defaults set by `set-target` are correct for the standard hardware boards.
+  </Step>
+
+  <Step title="Build the firmware">
+    ```bash
+    idf.py build
+    ```
+
+    A successful build produces a `build/esp-drone.bin` firmware image and prints a summary of component sizes.
+  </Step>
+
+  <Step title="Flash the firmware">
+    Connect your board via USB, then flash. Replace `/dev/ttyUSB0` with the actual serial port for your system (`/dev/cu.usbserial-*` on macOS, `COM3` on Windows).
+
+    ```bash
+    idf.py -p /dev/ttyUSB0 flash
+    ```
+  </Step>
+
+  <Step title="Monitor serial output">
+    After flashing, open the serial monitor to confirm the firmware starts and the Wi-Fi AP comes up:
+
+    ```bash
+    idf.py -p /dev/ttyUSB0 monitor
+    ```
+
+    Press `Ctrl+]` to exit the monitor. You should see the platform initializing and the system task launching.
+  </Step>
+</Steps>
+
+## ESPlane-FC-V1 hardware notes
+
+<Warning>
+  If you are using the ESPlane-FC-V1 (ESP32 target), two hardware fixes are required before the firmware will work correctly.
+</Warning>
+
+**GPIO14 to MPU6050 INT pin** — The ESPlane-FC-V1 does not connect the MPU6050 interrupt line to the ESP32 by default. You must solder a wire from GPIO14 to the MPU6050 INT pin.
+
+**Flash voltage** — The board ships with the wrong internal flash voltage setting for some ESP32 modules. Fix this with `espefuse.py` before flashing firmware:
+
+```bash
+espefuse.py --port /dev/ttyUSB0 set_flash_voltage 3.3V
+```
+
+<Warning>
+  `espefuse.py` writes to one-time-programmable eFuses. This operation is irreversible. Confirm your board and module before running this command.
+</Warning>
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="App control" icon="mobile" href="/app-control">
+    Connect your phone to the drone Wi-Fi AP and take your first flight.
+  </Card>
+  <Card title="Debug with cfclient" icon="sliders" href="/cfclient">
+    Use the PC client to tune PID parameters and monitor flight data in real time.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

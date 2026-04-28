@@ -1,0 +1,74 @@
+---
+title: "What is ESP-Drone?"
+description: "ESP-Drone is open-source quadcopter firmware for ESP32/ESP32-S2/ESP32-S3, ported from Crazyflie, and controlled via Wi-Fi using a mobile app or cfclient."
+---
+
+ESP-Drone is an open-source quadcopter firmware built on Espressif's ESP32, ESP32-S2, and ESP32-S3 SoCs. It is ported from the [Crazyflie](https://www.bitcraze.io/) project under the GPL 3.0 license and lets you control a drone over Wi-Fi from an Android or iOS app, the PC-based cfclient, or an ESP-BOX3 joystick over ESP-NOW. The firmware is designed with a clear, extensible code architecture, making it suitable for both hobbyist builds and STEAM education projects.
+
+<Warning>
+  ESP-Drone has been in limited-support mode since December 2022. Pull requests are still welcome, but you should expect slower response times on issues.
+</Warning>
+
+## Supported SoCs
+
+ESP-Drone runs on three Espressif SoCs. Use ESP-IDF `release/v5.0` for all targets.
+
+| SoC | Default board |
+|-----|---------------|
+| ESP32-S2 | ESP32-S2-Drone V1.2 |
+| ESP32-S3 | ESP32-S2-Drone V1.2 |
+| ESP32 | ESPlane-FC-V1 |
+
+## Flight modes
+
+<AccordionGroup>
+  <Accordion title="Stabilize mode">
+    Keeps the drone stable by correcting pitch and roll deviations. This is the baseline mode and requires only the MPU6050 gyroscope/accelerometer on the main board.
+  </Accordion>
+  <Accordion title="Height-hold mode">
+    Controls thrust output to maintain a fixed flight altitude. Requires a Time of Flight (ToF) sensor extension board. The drone must be at least 40 cm above the ground.
+  </Accordion>
+  <Accordion title="Position-hold mode">
+    Keeps the drone at a fixed horizontal position. Requires both the PMW3901 optical flow sensor and a VL53L1X ToF sensor on an extension board.
+  </Accordion>
+</AccordionGroup>
+
+## Key features
+
+- **Wi-Fi control** — the drone operates as a Wi-Fi AP; your phone or PC connects directly to it.
+- **cfclient support** — use the Crazyflie PC client for PID tuning, real-time logging, and gamepad control.
+- **APP control** — the ESP-Drone app for Android and iOS gives you a virtual joystick interface.
+- **ESP-BOX3 joystick** — control the drone with the ESP-BOX3 hardware joystick over ESP-NOW.
+- **FreeRTOS task architecture** — flight control, sensor fusion, and communication run as independent tasks with defined priorities.
+
+## Supported hardware boards
+
+| Board | SoC | Notes |
+|-------|-----|-------|
+| ESP32-S2-Drone V1.2 | ESP32-S2 / ESP32-S3 | Primary reference hardware |
+| ESPlane-V2-S2 | ESP32-S2 | Plane-form board; requires four feet installed |
+| ESPlane-FC-V1 | ESP32 | Requires GPIO14 wired to MPU6050 INT and efuse fix for flash voltage |
+
+## Third-party components
+
+| Component | License | Origin | Commit |
+|-----------|---------|--------|--------|
+| `core/crazyflie` | GPL 3.0 | [Crazyflie firmware tag\_2021\_01](https://github.com/bitcraze/crazyflie-firmware/tree/2021.01) | b448553 |
+| `lib/dsp_lib` | — | [esp32-lin](https://github.com/whyengineer/esp32-lin/tree/master/components/dsp_lib) | 6fa39f4c |
+
+## Explore the docs
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Install ESP-IDF, clone the repo, build, and flash in under 15 minutes.
+  </Card>
+  <Card title="Hardware overview" icon="microchip" href="/hardware/overview">
+    Boards, pin assignments, extension sensors, and assembly steps.
+  </Card>
+  <Card title="Flight control system" icon="gauge-high" href="/system/architecture">
+    FreeRTOS tasks, PID controllers, Kalman filter, and sensor fusion.
+  </Card>
+  <Card title="App control" icon="mobile" href="/app-control">
+    Connect your phone, configure flight modes, and perform preflight checks.
+  </Card>
+</CardGroup>

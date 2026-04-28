@@ -1,0 +1,192 @@
+---
+title: "ESP-Drone firmware code structure"
+description: "A guided tour of the esp-drone repository layout: components, core Crazyflie kernel, hardware drivers, platform abstraction, and the main entry point."
+---
+
+The ESP-Drone firmware is a CMake project built on top of ESP-IDF. The source tree is split into a thin application entry point in `main/` and a set of reusable components under `components/`. The Crazyflie flight control kernel lives entirely inside `components/core/crazyflie/`, keeping platform-specific code isolated from flight logic.
+
+## Repository layout
+
+```text
+.
+├── components/                    # Project components directory
+│   ├── config/                    # System task configuration
+│   │   └── include/
+│   │       └── config.h           # Task stack sizes and priority constants
+│   ├── core/
+│   │   └── crazyflie/             # Crazyflie kernel
+│   │       ├── hal/               # Hardware abstraction layer
+│   │       │   ├── interface/     # HAL public headers
+│   │       │   └── src/           # sensors.c, pm_esplane.c, wifilink.c …
+│   │       ├── modules/           # Flight control modules
+│   │       │   ├── interface/     # Module public headers
+│   │       │   └── src/           # stabilizer.c, controller_pid.c,
+│   │       │                      #   estimator_kalman.c, position_controller_pid.c …
+│   │       └── utils/             # Shared utility functions
+│   ├── drivers/                   # Hardware driver directory
+│   │   ├── deck/                  # Extension interface drivers
+│   │   ├── general/               # General-purpose device drivers
+│   │   │   ├── adc/               # ADC driver for voltage monitoring
+│   │   │   ├── buzzer/            # Buzzer driver for status feedback
+│   │   │   ├── led/               # LED driver for status feedback
+│   │   │   ├── motors/            # Motor driver for thrust output
+│   │   │   └── wifi/              # Wi-Fi driver (wifi_esp32.c)
+│   │   ├── i2c_bus/               # I2C bus driver
+│   │   └── i2c_devices/           # I2C sensor drivers
+│   │       ├── eeprom/            # EEPROM driver for parameter storage
+│   │       ├── hmc5883l/          # HMC5883L magnetic compass sensor
+│   │       ├── mpu6050/           # MPU6050 gyroscope/accelerometer
+│   │       ├── ms5611/            # MS5611 barometric pressure sensor
+│   │       ├── vl53l0/            # VL53L0X ToF laser sensor (max 2 m)
+│   │       └── vl53l1/            # VL53L1X ToF laser sensor (max 4 m)
+│   │   └── spi_devices/           # SPI sensor drivers
+│   │       └── pmw3901/           # PMW3901 optical flow sensor
+│   ├── lib/
+│   │   └── dsp_lib/               # Third-party DSP library (esp32-lin)
+│   └── platform/                  # Multi-platform support
+│       ├── platform_esp32.c
+│       └── platform_cf2.c
+├── main/                          # Application entry point
+│   └── main.c                     # app_main() → platformInit() → systemLaunch()
+├── CMakeLists.txt
+├── sdkconfig.defaults             # Shared default config (all targets)
+├── sdkconfig.defaults.esp32s2    # ESP32-S2 overrides (single-core, 240 MHz)
+└── sdkconfig.defaults.esp32s3    # ESP32-S3 overrides (dual-core, 240 MHz)
+```
+
+## Key entry points
+
+### main/main.c
+
+Execution begins in `app_main()`, which calls `platformInit()` to detect and configure the hardware platform, then calls `systemLaunch()` to start the FreeRTOS task tree for the flight controller.
+
+### components/config/include/config.h
+
+All task stack sizes and FreeRTOS priority constants are defined here. This is the first file to check when tuning scheduling on a new board.
+
+## Core Crazyflie kernel
+
+The Crazyflie kernel is structured into two sub-directories:
+
+### hal/ — hardware abstraction layer
+
+| Source file | Responsibility |
+|---|---|
+| `sensors.c` | Sensor multiplexing and the `sensorsImplementation_t` dispatch table |
+| `sensors_mpu6050_hm5883L_ms5611.c` | IMU + compass + baro sensor fusion |
+| `sensors_bmi088_bmp388.c` | Alternative BMI088/BMP388 sensor suite |
+| `pm_esplane.c` | Power management for ESP-Drone hardware |
+| `wifilink.c` | Wi-Fi CRTP transport |
+| `radiolink.c` | Legacy radio link transport |
+
+### modules/ — flight control
+
+| Source file | Responsibility |
+|---|---|
+| `stabilizer.c` | Top-level stabilizer loop; reads sensors, runs estimator, runs controller |
+| `controller_pid.c` | PID attitude controller |
+| `controller_indi.c` | Incremental Nonlinear Dynamic Inversion (INDI) controller |
+| `estimator_kalman.c` | Kalman filter state estimator |
+| `estimator_complementary.c` | Complementary filter (lighter weight) |
+| `position_controller_pid.c` | Horizontal position PID using optical flow |
+| `position_estimator_altitude.c` | Altitude estimator using barometer/ToF |
+| `kalman_core.c` | Core Kalman math (separated for testability) |
+| `sensfusion6.c` | Sensor fusion for attitude (6-DOF) |
+| `commander.c` | Set-point arbitration from all input sources |
+| `crtp.c` | Crazy Real-Time Protocol packet handling |
+| `system.c` | FreeRTOS task creation and system init |
+
+## Hardware drivers
+
+### components/drivers/general/
+
+General-purpose drivers that do not fit the I2C or SPI device categories:
+
+- `wifi/wifi_esp32.c` — connects the CRTP transport to the ESP Wi-Fi stack
+- `motors/` — PWM motor control with configurable type (716 or 720 motor)
+- `led/` — LED status indicator
+- `buzzer/` — buzzer for audio feedback
+- `adc/` — ADC-based battery voltage monitoring
+
+### components/drivers/i2c_devices/ and spi_devices/
+
+Each device has its own sub-directory following the [esp-iot-solution](https://github.com/espressif/esp-iot-solution) driver file layout. See [Sensor drivers](/developer/drivers) for implementation details on MPU6050, VL53L1X, and PMW3901.
+
+## Code style conventions
+
+Three recurring patterns appear throughout the codebase:
+
+<AccordionGroup>
+
+<Accordion title="Union types for dual-access memory">
+
+The same memory region can be read as named fields or as an array — useful for vector math:
+
+```c
+typedef union {
+  struct {
+    float x;
+    float y;
+    float z;
+  };
+  float axis[3];
+} Axis3f;
+```
+
+</Accordion>
+
+<Accordion title="Enum counting pattern">
+
+The final enum member `SensorImplementation_COUNT` always equals the number of conditionally compiled members before it, enabling bounds-checked arrays without a separate constant:
+
+```c
+typedef enum {
+  #ifdef SENSOR_INCLUDED_BMI088_BMP388
+  SensorImplementation_bmi088_bmp388,
+  #endif
+
+  #ifdef SENSOR_INCLUDED_BMI088_SPI_BMP388
+  SensorImplementation_bmi088_spi_bmp388,
+  #endif
+
+  #ifdef SENSOR_INCLUDED_MPU9250_LPS25H
+  SensorImplementation_mpu9250_lps25h,
+  #endif
+
+  #ifdef SENSOR_INCLUDED_MPU6050_HMC5883L_MS5611
+  SensorImplementation_mpu6050_HMC5883L_MS5611,
+  #endif
+
+  #ifdef SENSOR_INCLUDED_BOSCH
+  SensorImplementation_bosch,
+  #endif
+
+  SensorImplementation_COUNT,
+} SensorImplementation_t;
+```
+
+</Accordion>
+
+<Accordion title="Packed structs for CRTP packets">
+
+`__attribute__((packed))` disables GCC alignment padding, so the struct layout matches the on-wire byte order exactly:
+
+```c
+struct cppmEmuPacket_s {
+  struct {
+    uint8_t numAuxChannels : 4;   // Set to 0 through MAX_AUX_RC_CHANNELS
+    uint8_t reserved : 4;
+  } hdr;
+  uint16_t channelRoll;
+  uint16_t channelPitch;
+  uint16_t channelYaw;
+  uint16_t channelThrust;
+  uint16_t channelAux[MAX_AUX_RC_CHANNELS];
+} __attribute__((packed));
+```
+
+Without `__attribute__((packed))`, GCC would insert padding after the 1-byte `hdr` field, producing a struct 8 bytes instead of 5 bytes on a 32-bit target.
+
+</Accordion>
+
+</AccordionGroup>

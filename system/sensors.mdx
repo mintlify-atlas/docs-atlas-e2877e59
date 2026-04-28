@@ -1,0 +1,241 @@
+---
+title: "Sensor drivers and hardware abstraction"
+description: "How ESP-Drone abstracts sensors via the sensorsImplementation_t interface, covering gyroscope and accelerometer calibration, and the sensor task pipeline."
+---
+
+ESP-Drone separates sensor hardware details from the flight-control logic through a clean hardware abstraction layer. The HAL defines a single function-pointer struct that every sensor bundle must implement. The flight controller calls only the abstract interface, making it straightforward to swap sensor hardware without touching any flight-control code. Calibration — for both gyroscope bias and accelerometer g-scaling — runs automatically at power-up and must complete before the STABILIZER task begins flying.
+
+## Driver organization
+
+Low-level sensor drivers live in `components/drivers/`, organized by bus type:
+
+- `i2c_devices/` — I2C peripherals (MPU6050, HMC5883L, MS5611, etc.)
+- `spi_devices/` — SPI peripherals
+- `general/` — bus-independent utilities
+
+This layout follows the same convention used in [esp-iot-solution](https://github.com/espressif/esp-iot-solution).
+
+## Hardware abstraction layer
+
+`components/core/crazyflie/hal/src/sensors.c` is the abstraction layer. It maintains a table of `sensorsImplementation_t` entries compiled in from each enabled sensor bundle, and selects the active implementation at runtime by calling `platformConfigGetSensorImplementation()`.
+
+The struct that every sensor bundle must fill in:
+
+```c
+typedef struct {
+  SensorImplementation_t implements;
+  void (*init)(void);
+  bool (*test)(void);
+  bool (*areCalibrated)(void);
+  bool (*manufacturingTest)(void);
+  void (*acquire)(sensorData_t *sensors, const uint32_t tick);
+  void (*waitDataReady)(void);
+  bool (*readGyro)(Axis3f *gyro);
+  bool (*readAcc)(Axis3f *acc);
+  bool (*readMag)(Axis3f *mag);
+  bool (*readBaro)(baro_t *baro);
+  void (*setAccMode)(accModes accMode);
+  void (*dataAvailableCallback)(void);
+} sensorsImplementation_t;
+```
+
+The default ESP-Drone sensor bundle — MPU6050 (IMU) + HMC5883L (magnetometer) + MS5611 (barometer) — is implemented in `sensors_mpu6050_hm5883L_ms5611.c` and registered under the `SENSOR_INCLUDED_MPU6050_HMC5883L_MS5611` compile guard:
+
+```c
+#ifdef SENSOR_INCLUDED_MPU6050_HMC5883L_MS5611
+  {
+    .implements = SensorImplementation_mpu6050_HMC5883L_MS5611,
+    .init = sensorsMpu6050Hmc5883lMs5611Init,
+    .test = sensorsMpu6050Hmc5883lMs5611Test,
+    .areCalibrated = sensorsMpu6050Hmc5883lMs5611AreCalibrated,
+    .manufacturingTest = sensorsMpu6050Hmc5883lMs5611ManufacturingTest,
+    .acquire = sensorsMpu6050Hmc5883lMs5611Acquire,
+    .waitDataReady = sensorsMpu6050Hmc5883lMs5611WaitDataReady,
+    .readGyro = sensorsMpu6050Hmc5883lMs5611ReadGyro,
+    .readAcc = sensorsMpu6050Hmc5883lMs5611ReadAcc,
+    .readMag = sensorsMpu6050Hmc5883lMs5611ReadMag,
+    .readBaro = sensorsMpu6050Hmc5883lMs5611ReadBaro,
+    .setAccMode = sensorsMpu6050Hmc5883lMs5611SetAccMode,
+    .dataAvailableCallback = nullFunction,
+  }
+#endif
+```
+
+To add support for a different sensor set, create a new implementation file and register it in the same table using its own compile guard.
+
+## Gyroscope calibration
+
+The gyroscope has significant temperature drift and must be calibrated at every power-up to establish a bias baseline for the current environment. ESP-Drone continues the calibration scheme from Crazyflie 2.0.
+
+<Steps>
+  <Step title="Fill the ring buffer">
+    The firmware continuously stores the latest 1024 sets of gyroscope measurements in a circular buffer (`BiasObj`). When the buffer is full, `isBufferFilled` becomes true.
+
+    ```c
+    /**
+     * Adds a new value to the variance buffer and if it is full
+     * replaces the oldest one. Thus a circular buffer.
+     */
+    static void sensorsAddBiasValue(BiasObj* bias, int16_t x, int16_t y, int16_t z)
+    {
+      bias->bufHead->x = x;
+      bias->bufHead->y = y;
+      bias->bufHead->z = z;
+      bias->bufHead++;
+
+      if (bias->bufHead >= &bias->buffer[SENSORS_NBR_OF_BIAS_SAMPLES])
+      {
+        bias->bufHead = bias->buffer;
+        bias->isBufferFilled = true;
+      }
+    }
+    ```
+  </Step>
+  <Step title="Check variance and extract the mean">
+    Once the buffer is full, variance is calculated across all three axes. If variance on every axis is below the threshold (meaning the drone is stationary), the mean of the 1024 samples becomes the bias value.
+
+    ```c
+    /**
+     * Checks if the variances is below the predefined thresholds.
+     * The bias value should have been added before calling this.
+     */
+    static bool sensorsFindBiasValue(BiasObj* bias)
+    {
+      static int32_t varianceSampleTime;
+      bool foundBias = false;
+
+      if (bias->isBufferFilled)
+      {
+        sensorsCalculateVarianceAndMean(bias, &bias->variance, &bias->mean);
+
+        if (bias->variance.x < GYRO_VARIANCE_THRESHOLD_X &&
+            bias->variance.y < GYRO_VARIANCE_THRESHOLD_Y &&
+            bias->variance.z < GYRO_VARIANCE_THRESHOLD_Z &&
+            (varianceSampleTime + GYRO_MIN_BIAS_TIMEOUT_MS < xTaskGetTickCount()))
+        {
+          varianceSampleTime = xTaskGetTickCount();
+          bias->bias.x = bias->mean.x;
+          bias->bias.y = bias->mean.y;
+          bias->bias.z = bias->mean.z;
+          foundBias = true;
+          bias->isBiasValueFound = true;
+        }
+      }
+
+      return foundBias;
+    }
+    ```
+  </Step>
+  <Step title="Apply bias and low-pass filter">
+    Each gyroscope reading is bias-subtracted, scaled to degrees per LSB, then passed through a low-pass filter to suppress high-frequency noise.
+
+    ```c
+    sensorData.gyro.x = (gyroRaw.x - gyroBias.x) * SENSORS_DEG_PER_LSB_CFG;
+    sensorData.gyro.y = (gyroRaw.y - gyroBias.y) * SENSORS_DEG_PER_LSB_CFG;
+    sensorData.gyro.z = (gyroRaw.z - gyroBias.z) * SENSORS_DEG_PER_LSB_CFG;
+    applyAxis3fLpf((lpf2pData *)(&gyroLpf), &sensorData.gyro); // LPF: avoids high-frequency interference
+    ```
+  </Step>
+</Steps>
+
+<Warning>
+The drone must be placed on a level, stationary surface at power-up. If it is moving during calibration, the variance threshold will not be met and the STABILIZER task will block indefinitely waiting for `sensorsAreCalibrated()` to return true.
+</Warning>
+
+## Accelerometer calibration
+
+Accelerometer calibration has two stages: measuring the actual local g value, then correcting for physical mounting misalignment.
+
+### Gravitational acceleration (g) calibration
+
+The value of g varies by latitude and altitude. Rather than using a fixed constant, the firmware measures it directly.
+
+<Steps>
+  <Step title="Collect 200 samples">
+    Immediately after gyroscope calibration completes, 200 accelerometer measurements are collected into a buffer.
+  </Step>
+  <Step title="Synthesize g from three axes">
+    The actual g is calculated as the vector magnitude across all three axes. The result is averaged over all 200 samples.
+
+    ```c
+    /**
+     * Calculates accelerometer scale out of SENSORS_ACC_SCALE_SAMPLES samples.
+     * Should be called when platform is stable.
+     */
+    static bool processAccScale(int16_t ax, int16_t ay, int16_t az)
+    {
+        static bool accBiasFound = false;
+        static uint32_t accScaleSumCount = 0;
+
+        if (!accBiasFound)
+        {
+            accScaleSum += sqrtf(powf(ax * SENSORS_G_PER_LSB_CFG, 2) +
+                                 powf(ay * SENSORS_G_PER_LSB_CFG, 2) +
+                                 powf(az * SENSORS_G_PER_LSB_CFG, 2));
+            accScaleSumCount++;
+
+            if (accScaleSumCount == SENSORS_ACC_SCALE_SAMPLES)
+            {
+                accScale = accScaleSum / SENSORS_ACC_SCALE_SAMPLES;
+                accBiasFound = true;
+            }
+        }
+
+        return accBiasFound;
+    }
+    ```
+  </Step>
+  <Step title="Normalize raw readings against measured g">
+    Subsequent accelerometer readings are divided by the measured `accScale` so all output is in units of g regardless of the local gravitational field.
+
+    ```c
+    accScaled.x = (accelRaw.x) * SENSORS_G_PER_LSB_CFG / accScale;
+    accScaled.y = (accelRaw.y) * SENSORS_G_PER_LSB_CFG / accScale;
+    accScaled.z = (accelRaw.z) * SENSORS_G_PER_LSB_CFG / accScale;
+    ```
+  </Step>
+</Steps>
+
+### Horizontal level calibration
+
+Even with perfect g-scaling, a physically mis-mounted accelerometer introduces a constant offset that causes the drone to drift in a fixed direction. The level calibration corrects this with a rotation.
+
+<Steps>
+  <Step title="Calculate mounting angles">
+    With the drone on a level surface, the firmware computes `cosRoll`, `sinRoll`, `cosPitch`, and `sinPitch` from the accelerometer output. On a perfectly level installation these would be cos=1 and sin=0; any deviation from that represents the physical tilt of the sensor.
+  </Step>
+  <Step title="Rotate accelerometer output to gravity frame">
+    The stored angles are applied as a two-axis rotation to every subsequent accelerometer reading.
+
+    ```c
+    /**
+     * Compensate for a miss-aligned accelerometer. It uses the trim
+     * data gathered from the UI and written in the config-block to
+     * rotate the accelerometer to be aligned with gravity.
+     */
+    static void sensorsAccAlignToGravity(Axis3f *in, Axis3f *out)
+    {
+        Axis3f rx;
+        Axis3f ry;
+
+        // Rotate around x-axis
+        rx.x = in->x;
+        rx.y = in->y * cosRoll - in->z * sinRoll;
+        rx.z = in->y * sinRoll + in->z * cosRoll;
+
+        // Rotate around y-axis
+        ry.x = rx.x * cosPitch - rx.z * sinPitch;
+        ry.y = rx.y;
+        ry.z = -rx.x * sinPitch + rx.z * cosPitch;
+
+        out->x = ry.x;
+        out->y = ry.y;
+        out->z = ry.z;
+    }
+    ```
+  </Step>
+</Steps>
+
+<Tip>
+Both calibration stages happen automatically at boot. The only requirement is that the drone sits on a flat, stable surface when powered on. No user action or tool is needed.
+</Tip>

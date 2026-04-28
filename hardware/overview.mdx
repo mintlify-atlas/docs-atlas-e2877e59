@@ -1,0 +1,75 @@
+---
+title: "Supported ESP-Drone hardware boards"
+description: "Overview of all ESP-Drone compatible boards — ESP32-S2-Drone V1.2, ESPlane-V2-S2, and ESPlane-FC-V1 — with SoC specs and hardware selection via menuconfig."
+---
+
+ESP-Drone supports three main board variants, each built around either the ESP32-S2 or ESP32 SoC. Every board pairs with the MPU6050 IMU for basic stabilized flight, and all can be extended with optional sensor boards to unlock advanced flight modes. The correct target is selected automatically when you run `idf.py set-target`, so you rarely need to touch menuconfig for the initial build.
+
+## Supported hardware
+
+| Development board    | Main components             | Notes                              |
+|----------------------|-----------------------------|------------------------------------|
+| ESP32-S2-Drone V1.2  | ESP32-S2-WROVER + MPU6050   | All-in-one board                   |
+| ESPlane-V2-S2        | ESP32-S2-WROVER + MPU6050   | Four feet should be installed      |
+| ESPlane-FC-V1        | ESP32-WROOM-32D + MPU6050   | Older version; drone frame required |
+
+<Note>
+ESPlane-FC-V1 is the old version of the ESP-Drone hardware. It requires additional setup steps not needed on the ESP32-S2 boards. See the [ESPlane-FC-V1 board reference](/hardware/esplane-fc-v1) for details.
+</Note>
+
+## Selecting target hardware via menuconfig
+
+The `esp_drone` repository supports all three boards through a single codebase. The active target is controlled by `idf.py set-target` and reflected automatically in `menuconfig`.
+
+- Setting `set-target` to `esp32s2` or `esp32s3` selects `ESP32_S2_Drone_V1_2` automatically.
+- Setting `set-target` to `esp32` selects `ESPlane_FC_V1` automatically.
+
+```bash
+# For ESP32-S2-Drone V1.2 or ESPlane-V2-S2 (ESP32-S2)
+idf.py set-target esp32s2
+
+# For ESP32-S2-Drone V1.2 (ESP32-S3)
+idf.py set-target esp32s3
+
+# For ESPlane-FC-V1 (ESP32)
+idf.py set-target esp32
+```
+
+To override the auto-selected board or adjust hardware-specific options, open menuconfig after setting the target:
+
+```bash
+idf.py menuconfig
+```
+
+## Main board and extension board architecture
+
+ESP-Drone 2.0 uses a two-tier hardware architecture:
+
+- **Main board** — integrates an ESP32-S2 (or ESP32) module, the MPU6050 IMU for basic flight stabilization, and hardware extension interfaces (I2C, SPI, GPIO).
+- **Extension boards** — connect to the main board's extension interfaces to add sensors that enable advanced flight modes.
+
+This separation keeps the base board small and lightweight while allowing you to add only the capabilities you need.
+
+## Extension board types
+
+| Extension board        | Sensors              | Function                    | Interface             | Mount location               |
+|------------------------|----------------------|-----------------------------|-----------------------|------------------------------|
+| Position-hold module   | PMW3901 + VL53L1X    | Indoor position-hold flight | SPI + I2C             | Bottom, facing the ground    |
+| Pressure module        | MS5611               | Height-hold flight          | I2C or MPU6050 slave  | Top or bottom                |
+| Compass module         | HMC5883              | Head-free and advanced modes| I2C or MPU6050 slave  | Top or bottom                |
+
+For full pin assignments and wiring details, see the [extension boards reference](/hardware/extension-boards).
+
+## Board reference pages
+
+<CardGroup cols={2}>
+  <Card title="ESP32-S2-Drone V1.2" icon="microchip" href="/hardware/esp32-s2-drone">
+    All-in-one ESP32-S2/S3 board with MPU6050. The primary recommended platform.
+  </Card>
+  <Card title="ESPlane-FC-V1" icon="microchip" href="/hardware/esplane-fc-v1">
+    Legacy ESP32 board. Requires a drone frame and extra setup steps.
+  </Card>
+  <Card title="Extension boards" icon="puzzle-piece" href="/hardware/extension-boards">
+    Pressure, position-hold, and compass modules for advanced flight modes.
+  </Card>
+</CardGroup>

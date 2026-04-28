@@ -1,0 +1,77 @@
+---
+title: "ESP-Drone communication stack overview"
+description: "How the four-layer communication stack works in ESP-Drone: Wi-Fi physical layer, UDP transport, CRTP protocol, and the flight control application layer."
+---
+
+ESP-Drone uses a four-layer communication stack modelled on the Crazyflie architecture. The drone runs as a Wi-Fi Access Point (AP); your phone or PC connects to it as a station. All flight commands and telemetry travel over UDP, framed in CRTP packets with a one-byte checksum appended for integrity.
+
+## Communication hierarchy
+
+Each layer has a clear responsibility. The physical and transport layers are handled entirely by ESP-IDF and lwIP, leaving the firmware free to implement only the CRTP and application layers.
+
+| Layer | Mobile / PC | ESP-Drone |
+|---|---|---|
+| Application layer | APP | Flight control firmware |
+| Protocol layer | CRTP | CRTP |
+| Transport layer | UDP | UDP |
+| Physical layer | Wi-Fi STA (Station) | Wi-Fi AP (Access Point) |
+
+<Note>
+  ESP-Drone always operates as a Wi-Fi Access Point. The connecting device (phone or PC) is the station. The drone's fixed AP address is `192.168.43.42`.
+</Note>
+
+## Layer roles
+
+**Physical layer — Wi-Fi AP/STA.** The drone's ESP32 or ESP32-S2 runs in AP mode and manages the 802.11 radio. Client devices associate as stations. Range and throughput depend on the chip variant and TX power setting.
+
+**Transport layer — UDP.** Bidirectional datagram transport. UDP is chosen for low latency; there is no retransmission, so the CRTP protocol and application layer handle reliability where needed.
+
+**Protocol layer — CRTP.** The Crazy RealTime Protocol frames every command or log message into a 32-byte packet (1-byte header + 31-byte payload). Port and channel fields in the header route packets to the correct firmware task.
+
+**Application layer — flight control firmware.** Individual firmware tasks (commander, logger, parameter store, etc.) each register on a CRTP port at startup and process packets delivered to their queue.
+
+## UDP port mapping
+
+The drone listens on port `2390`. The client application sends from and receives on port `2399`.
+
+| App (Mobile / PC) | Direction | ESP-Drone |
+|---|---|---|
+| `192.168.43.42:2399` | TX / RX | `192.168.43.42:2390` |
+
+## UDP packet structure
+
+Each UDP datagram carries a CRTP packet followed by a single checksum byte. The checksum is not part of the CRTP payload; it is stripped by the Wi-Fi driver before the packet is queued to the CRTP layer.
+
+```text
++=============+-------+
+|    CRTP     | CKSUM |
++=============+-------+
+```
+
+- **CRTP** — header byte plus up to 31 payload bytes, as defined by the CRTP packet structure.
+- **CKSUM** — 1 byte. The sum of every byte in the CRTP portion, modulo 256.
+
+### CKSUM calculation
+
+```python
+# Calculate checksum and append to the raw packet
+raw = (pk.header,) + pk.datat
+cksum = 0
+for i in raw:
+    cksum += i
+cksum %= 256
+raw = raw + (cksum,)
+```
+
+The receiver recomputes the checksum over all bytes except the last, compares it to the final byte, and discards the packet on mismatch.
+
+## Explore further
+
+<CardGroup cols={2}>
+  <Card title="CRTP protocol" icon="network-wired" href="/communication/crtp-protocol">
+    Packet structure, port allocation table, and cflib integration.
+  </Card>
+  <Card title="Wi-Fi configuration" icon="wifi" href="/communication/wifi">
+    AP mode setup, performance specs, range tuning, and the programming framework.
+  </Card>
+</CardGroup>

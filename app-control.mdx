@@ -1,0 +1,112 @@
+---
+title: "Control ESP-Drone with the mobile app"
+description: "Connect your Android or iOS phone to the ESP-Drone Wi-Fi AP and use the ESP-Drone app to fly, configure flight modes, and tune control settings."
+---
+
+The ESP-Drone app gives you a virtual dual-joystick interface to fly your drone from an Android or iOS phone. It connects directly to the drone over Wi-Fi — no router or internet connection required. This page covers downloading the app, establishing the Wi-Fi connection, configuring flight settings, and running through the preflight checklist before your first flight.
+
+## Download the app
+
+**Android** — Scan the QR code on the [ESP-Drone Getting Started page](https://docs.espressif.com/projects/espressif-esp-drone/zh_CN/latest/gettingstarted.html) or search for "ESP-Drone" in your app store.
+
+**iOS** — Search for "ESP-Drone" in the App Store.
+
+The app source code is available if you want to build or modify it yourself:
+
+- iOS: [EspressifApps/ESP-Drone-iOS](https://github.com/EspressifApps/ESP-Drone-iOS)
+- Android: [EspressifApps/ESP-Drone-Android](https://github.com/EspressifApps/ESP-Drone-Android)
+
+## Connect to the drone
+
+The drone runs as a Wi-Fi access point. To connect:
+
+1. Power on the drone and wait for the LEDs to initialize.
+2. On your phone, open Wi-Fi settings and scan for networks.
+3. Connect to the drone's network:
+
+```
+SSID:     ESP-DRONE_AABBCCDDEEFF   (all 6 MAC address bytes in hex)
+Password: 12345678
+```
+
+4. Open the ESP-Drone app and tap **Connect**. When the connection succeeds, the LED at the drone's tail blinks GREEN.
+
+## Default flight configuration
+
+The app ships with these defaults. You can change them in the app's settings screen, but the defaults are well-suited for indoor flight on standard hardware.
+
+<AccordionGroup>
+  <Accordion title="Flight control settings">
+    | Setting | Default |
+    |---------|---------|
+    | Mode | Mode 2 |
+    | Deadzone | 0.2 |
+    | Roll trim | 0.0 |
+    | Pitch trim | 0.0 |
+    | Advanced flight control | Enabled |
+    | Max roll/pitch angle | 15° |
+    | Max yaw angle | 90° |
+    | Max thrust | 90 |
+    | Min thrust | 25 |
+    | X-Mode | Enabled |
+  </Accordion>
+  <Accordion title="Controller settings">
+    | Setting | Default |
+    |---------|---------|
+    | Use full travel for thrust | Disabled |
+    | Virtual joystick size | 100 |
+  </Accordion>
+  <Accordion title="App settings">
+    | Setting | Default |
+    |---------|---------|
+    | Screen rotation lock | Enabled |
+    | Full screen mode | Enabled |
+    | Show console | Enabled |
+  </Accordion>
+</AccordionGroup>
+
+## Assisted flight modes
+
+Assisted modes replace manual thrust control with automatic altitude or position maintenance. Each mode has specific sensor requirements.
+
+| Mode | Required hardware | Behavior |
+|------|-------------------|----------|
+| Altitude-hold | Barometric pressure sensor (MS5611) | Maintains current flight altitude automatically |
+| Position-hold | Optical flow (PMW3901) + ToF (VL53L1X) | Maintains current horizontal position |
+| Height-hold | ToF sensor | Holds a fixed height; drone must be at ≥ 40 cm |
+| Hover | Optical flow (PMW3901) + ToF (VL53L1X) | Hovers at 40 cm above the take-off point |
+
+<Note>
+  In assisted modes, the thrust joystick acts as a height controller rather than a direct thrust input.
+</Note>
+
+## Preflight checklist
+
+Complete this checklist before every flight to avoid crashes and equipment damage.
+
+1. **Orient the drone correctly** — place it with the head facing forward and the tail (antenna side) pointing toward you.
+2. **Level surface** — set the drone on a flat, level surface before powering it on. The IMU calibrates on startup while the drone is still.
+3. **Power on while still** — do not move the drone while it is powering up and initializing sensors.
+4. **Confirm communication** — the LED at the drone's tail should blink GREEN rapidly once the app connects successfully.
+5. **Check battery** — the LED on the drone's head blinks RED when the battery is low. Charge before flying.
+6. **Test controls** — slide the thrust controller slightly upward to confirm the motors respond, then return to zero. Move the direction joystick to confirm the drone tracks the command.
+
+## Propeller installation
+
+Install A-type and B-type propellers in the correct positions as shown in the hardware diagram. Incorrect propeller placement will cause the drone to flip immediately on takeoff.
+
+<Warning>
+  Always verify propeller direction before arming the drone. During the power-on self-test, watch that each motor spins in the correct direction for its assigned corner.
+</Warning>
+
+## Flying
+
+1. Tap **Connect** in the app. Wait for the tail LED to blink GREEN.
+2. Slowly slide the **Thrust** joystick (left side in Mode 2) upward until the drone lifts off.
+3. Use the right joystick to control roll and pitch (forward/backward, left/right movement).
+4. Use the left joystick's horizontal axis to control yaw (rotation).
+5. To land, gradually reduce thrust until the drone touches down, then return thrust to zero.
+
+<Tip>
+  Start in an open indoor area with at least 2 m of clearance on all sides. Keep thrust increases gradual — the drone is responsive and small inputs are enough.
+</Tip>

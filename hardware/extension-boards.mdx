@@ -1,0 +1,64 @@
+---
+title: "ESP-Drone sensor extension boards"
+description: "Add height-hold, position-hold, and compass to ESP-Drone using the MS5611 pressure module, PMW3901+VL53L1X position module, and HMC5883 compass extension board."
+---
+
+Extension boards connect to the main board's hardware extension interfaces to add sensors that enable advanced flight modes beyond basic stabilization. Each extension board targets a specific capability: pressure-based altitude hold, optical-flow position hold, or compass-assisted heading. You only need to attach the boards required for the flight modes you intend to use.
+
+## Extension board overview
+
+| Extension board      | Sensors              | Function                          | Interface            | Mount location                |
+|----------------------|----------------------|-----------------------------------|----------------------|-------------------------------|
+| Position-hold module | PMW3901 + VL53L1X    | Indoor position-hold flight       | SPI + I2C            | Bottom, facing the ground     |
+| Pressure module      | MS5611               | Height-hold flight                | I2C or MPU6050 slave | Top or bottom                 |
+| Compass module       | HMC5883              | Head-free and advanced flight modes | I2C or MPU6050 slave | Top or bottom               |
+
+## Extension board IO pin definitions
+
+Extension boards connect to the left and right pin headers exposed on the ESP32-S2-Drone V1.2 main board.
+
+| Left pins  | IO      | Right pins  | IO      |
+|------------|---------|-------------|---------|
+| SPI_CS0    | GPIO34  | VDD_33      |         |
+| SPI_MOSI   | GPIO35  | I2C0_SDA    | GPIO11  |
+| SPI_CLK    | GPIO36  | I2C0_SCL    | GPIO10  |
+| SPI_MISO   | GPIO37  | GND         |         |
+| GND        |         | AUX_SCL     |         |
+| I2C1_SDA   | GPIO40  | AUX_SDA     |         |
+| I2C1_SCL   | GPIO41  | BUZ_2       | GPIO38  |
+| EXT_IO1    | GPIO1   | BUZ_1       | GPIO39  |
+
+## Flight modes and required hardware
+
+Different assisted flight modes require specific extension boards. The table below maps each mode to its hardware dependencies.
+
+| Flight mode    | Required hardware                         | Notes                                                  |
+|----------------|-------------------------------------------|--------------------------------------------------------|
+| Altitude-hold  | MS5611 pressure module                    | Uses barometric pressure to maintain altitude          |
+| Height-hold    | VL53L1X ToF sensor                        | Drone must be flying at 40 cm or higher off the ground |
+| Position-hold  | PMW3901 optical flow + VL53L1X ToF        | Maintains current X/Y position indoors                 |
+| Hover mode     | PMW3901 optical flow + VL53L1X ToF        | Hovers at 40 cm or higher above the take-off point     |
+
+<Note>
+Position-hold mode requires the Kalman filter estimator. You must switch from the complementary filter to the Kalman filter in the firmware configuration before enabling position-hold or hover mode.
+</Note>
+
+<AccordionGroup>
+  <Accordion title="Position-hold module (PMW3901 + VL53L1X)">
+    The position-hold module combines an optical flow sensor (PMW3901) and a time-of-flight ranging sensor (VL53L1X). The optical flow sensor tracks ground movement to estimate horizontal drift, while the ToF sensor measures height. Together they give the drone a stable position reference for indoor hover and position-hold flight.
+
+    Mount this board on the **bottom** of the drone, with the sensors facing the ground. The SPI interface connects to the SPI pins on the left extension header, and the VL53L1X uses the I2C1 bus (GPIO40/GPIO41).
+  </Accordion>
+
+  <Accordion title="Pressure module (MS5611)">
+    The MS5611 is a high-resolution barometric pressure sensor. It provides altitude estimates based on air pressure, which the firmware uses to hold a fixed altitude in altitude-hold mode.
+
+    Mount this board on the top or bottom of the drone. It connects via I2C or as a slave device through the MPU6050 auxiliary I2C bus (AUX_SCL/AUX_SDA).
+  </Accordion>
+
+  <Accordion title="Compass module (HMC5883)">
+    The HMC5883 magnetometer provides absolute heading information. This is required for advanced flight modes such as head-free mode, where the drone's orientation relative to magnetic north is used to interpret control inputs.
+
+    Mount this board on the top or bottom of the drone, away from the motors and power lines to minimize magnetic interference. It connects via I2C or through the MPU6050 auxiliary I2C bus.
+  </Accordion>
+</AccordionGroup>

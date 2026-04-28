@@ -1,0 +1,105 @@
+---
+title: "ESP32-S2-Drone V1.2 board reference"
+description: "Complete hardware reference for the ESP32-S2-Drone V1.2 main board: components list, IO pin definitions, LED status codes, buttons, and camera interface."
+---
+
+The ESP32-S2-Drone V1.2 is the primary recommended board for ESP-Drone development. It is an all-in-one design that integrates the ESP32-S2-WROVER module and an MPU6050 IMU directly on the flight controller board, requiring no drone frame to operate. The board ships with 4 MB of flash and 2 MB of PSRAM and exposes extension interfaces for optional sensor boards.
+
+## Main controller
+
+| Chip     | Module          | Notes                      |
+|----------|-----------------|----------------------------|
+| ESP32-S2 | ESP32-S2-WROVER | 4 MB flash, 2 MB PSRAM     |
+
+## Sensor
+
+| Sensor  | Interface | Notes               |
+|---------|-----------|---------------------|
+| MPU6050 | I2C0      | Main board sensor   |
+
+## Basic component list
+
+| Component                    | Qty | Notes                         |
+|------------------------------|-----|-------------------------------|
+| Main board                   | 1   | ESP32-S2-WROVER + MPU6050     |
+| 720 motor                    | 4   | Optional: 716 motor           |
+| 720 motor rubber ring        | 4   |                               |
+| 46 mm propeller A            | 2   | Optional: 55 mm propeller     |
+| 46 mm propeller B            | 2   |                               |
+| 300 mAh 1s LiPo battery      | 1   | Optional: 350 mAh             |
+| 1s LiPo battery charging panel | 1 |                               |
+| 8-pin 25 mm male pins        | 2   |                               |
+
+<Note>
+The default motor for ESP32-S2-Drone V1.2 is the **720 motor** (`MOTOR_BRUSHED_720`). If you use the 716/715 motor instead, change the motor type in `menuconfig → ESPDrone Config → motors config`.
+</Note>
+
+## LED status codes
+
+| Status              | LED   | Action          |
+|---------------------|-------|-----------------|
+| POWER_ON            | WHITE | Fully lit       |
+| SENSORS CALIBRATION | BLUE  | Blinking slowly |
+| SYSTEM READY        | BLUE  | Blinking        |
+| UDP_RX              | GREEN | Blinking        |
+| LOW_POWER           | RED   | Fully lit       |
+
+## Buttons
+
+| Button | IO    | Function     |
+|--------|-------|--------------|
+| SW1    | GPIO1 | Boot, Normal |
+| SW2    | EN    | Reset        |
+
+## Main board IO definitions
+
+| Pin    | Function     | Notes                  |
+|--------|--------------|------------------------|
+| GPIO11 | I2C0_SDA     | Only for MPU6050       |
+| GPIO10 | I2C0_SCL     | Only for MPU6050       |
+| GPIO37 | SPI_MISO     | MISO                   |
+| GPIO35 | SPI_MOSI     | MOSI                   |
+| GPIO36 | SPI_CLK      | SCLK                   |
+| GPIO34 | SPI_CS0      | CS0\*                  |
+| GPIO40 | I2C1_SDA     | VL53L1X                |
+| GPIO41 | I2C1_SCL     | VL53L1X                |
+| GPIO12 | interrupt    | MPU6050 interrupt      |
+| GPIO39 | BUZ_1        | BUZZ+                  |
+| GPIO38 | BUZ_2        | BUZZ-                  |
+| GPIO8  | LED_RED      | LED_1                  |
+| GPIO9  | LED_GREEN    | LED_2                  |
+| GPIO7  | LED_BLUE     | LED_3                  |
+| GPIO5  | MOT_1        |                        |
+| GPIO6  | MOT_2        |                        |
+| GPIO3  | MOT_3        |                        |
+| GPIO4  | MOT_4        |                        |
+| GPIO2  | ADC_7_BAT    | VBAT/2                 |
+| GPIO1  | EXT_IO1      |                        |
+
+\* Only the first device on the SPI bus can use CS0.
+
+## Camera interface
+
+The board exposes a camera interface with the following pin assignments:
+
+| Pin    | Function  |
+|--------|-----------|
+| GPIO13 | CAM_VSYNC |
+| GPIO14 | CAM_HREF  |
+| GPIO15 | CAM_Y9    |
+| GPIO16 | CAM_XCLK  |
+| GPIO17 | CAM_Y8    |
+| GPIO18 | CAM_RESET |
+| GPIO19 | CAM_Y7    |
+| GPIO20 | CAM_PCLK  |
+| GPIO21 | CAM_Y6    |
+| GPIO33 | CAM_Y2    |
+| GPIO45 | CAM_Y4    |
+| GPIO46 | CAM_Y3    |
+
+## Schematics and PCB files
+
+The following design files are available in the repository under `docs/_static/ESP32_S2_Drone_V1_2/`:
+
+- **SCH_Mainboard_ESP32_S2_Drone_V1_2** — full schematic for the main board
+- **PCB_Mainboard_ESP32_S2_Drone_V1_2** — PCB layout for the main board

@@ -1,0 +1,108 @@
+---
+title: "Tune PID parameters for stable flight"
+description: "Step-by-step guide to tuning Rate and Attitude PID parameters on ESP-Drone using cfclient's online param function without reflashing firmware."
+---
+
+Out-of-the-box PID gains are starting points, not final values. Small differences in motor thrust curves, propeller balance, frame assembly, and battery weight all shift the system response. Tuning compensates for those differences and produces stable, predictable flight. The good news is that cfclient's Parameter tab lets you change any `PARAM_ADD`-decorated variable live over Wi-Fi — no reflashing required during the tuning process.
+
+<Warning>
+Parameters changed via cfclient are held in RAM only. They are lost on power-down. Once you have your final values, write them permanently into `components/config/include/config.h` and reflash.
+</Warning>
+
+## What you need
+
+- cfclient connected to the drone over Wi-Fi
+- A safe, open space and a way to physically restrain the drone (a frame jig or a hand-hold)
+- Patience — overshoot tuning can result in rapid, unexpected movements
+
+## Rate PID tuning
+
+Rate PID controls how fast the drone corrects its angular velocity. Tune this first, before touching the Attitude PID.
+
+<Steps>
+  <Step title="Set all axes to RATE mode">
+    In `crtp_commander_rpyt.c`, set `stabilizationModeRoll`, `stabilizationModePitch`, and `stabilizationModeYaw` to `RATE`. This disables the outer angle loop so you are tuning only the rate controller.
+  </Step>
+  <Step title="Zero out KI and KD, keep only KP">
+    Set `KI` and `KD` for roll, pitch, and yaw to `0.0`. Leave only `KP` active. This isolates the proportional response and makes the drone's reaction to your KP changes predictable.
+  </Step>
+  <Step title="Tune KP for pitch">
+    Hold the drone firmly and constrain it so it can only rotate around the pitch axis. Using cfclient's Parameter tab, gradually increase the `KP` for pitch. The drone will begin to resist your hand more firmly as KP rises.
+
+    When the drone starts shaking back and forth on its own, you have reached the critical point. Note this KP value.
+  </Step>
+  <Step title="Back off KP by 5–10%">
+    Reduce the pitch `KP` to 5–10% below the shake critical point. This is your working KP for pitch. Repeat steps 3–4 for roll and yaw.
+  </Step>
+  <Step title="Add KI to eliminate steady-state error">
+    Without KI, the drone may drift slowly at rest due to gravity imbalance and other constant disturbances. Set the initial `KI` to 50% of your final `KP` value for the same axis.
+
+    Gradually increase KI. You will eventually see low-frequency shaking (slower than the KP-induced shake). Mark the KI value at which this occurs as the KI critical point.
+  </Step>
+  <Step title="Back off KI by 5–10%">
+    Reduce `KI` to 5–10% below the KI critical point. As a sanity check: the final `KI` should be greater than 80% of `KP`. If it is not, your KP may be too high.
+
+    Repeat for roll and yaw. Rate PID tuning is now complete.
+  </Step>
+</Steps>
+
+<Tip>
+The shake caused by an overly high KI is lower-frequency (slower oscillation) than the shake caused by an overly high KP. Learning to tell them apart by feel speeds up tuning significantly.
+</Tip>
+
+## Attitude PID tuning
+
+Attitude PID is the outer loop that commands the Rate PID. It controls what angle the drone holds, not how fast it rotates. Complete Rate PID tuning before starting this section.
+
+<Steps>
+  <Step title="Verify Rate PID is complete">
+    Do not start Attitude PID tuning until Rate PID is stable and tested for all three axes.
+  </Step>
+  <Step title="Switch all axes to ANGLE mode">
+    Set `stabilizationModeRoll`, `stabilizationModePitch`, and `stabilizationModeYaw` to `ANGLE` in `crtp_commander_rpyt.c`. This re-enables the outer angle loop.
+  </Step>
+  <Step title="Zero KI and KD, set KP to 3.5">
+    Set `KI` and `KD` for roll and pitch to `0.0`. Set `KP`, `KI`, and `KD` for yaw to `0.0` as well. Set the `KP` for roll and pitch to `3.5` as a starting point.
+  </Step>
+  <Step title="Test and increase KP">
+    With the drone hovering (or hand-held), observe stability. Increase `KP` incrementally in cfclient until you reach the highest value that does not cause oscillation.
+
+    If the drone becomes unstable before `KP` reaches 4.0, the Rate PID gains are too aggressive. Reduce the Rate PID `KP` and `KI` for the affected axis by 5–10%, then retry Attitude PID.
+  </Step>
+  <Step title="Add KI slowly">
+    Increase `KI` for roll and pitch gradually from zero. Low-frequency shaking indicates the drone has gone unstable — back off immediately. The Attitude `KI` loop is more sensitive than the Rate `KI` loop; make small increments.
+  </Step>
+</Steps>
+
+## Key parameters reference
+
+The following parameters are the main knobs used during tuning. All are `PARAM_ADD`-decorated and accessible in cfclient's Parameter tab at runtime.
+
+<AccordionGroup>
+  <Accordion title="Stabilization mode variables">
+    Defined in `modules/src/crtp_commander_rpyt.c`:
+
+    ```c
+    static RPYType stabilizationModeRoll  = ANGLE;
+    static RPYType stabilizationModePitch = ANGLE;
+    static RPYType stabilizationModeYaw   = RATE;
+    ```
+
+    Set these to `RATE` while tuning the Rate PID, then switch to `ANGLE` for Attitude PID tuning.
+  </Accordion>
+  <Accordion title="PID gain variables">
+    Rate and Attitude PID gains for each axis are defined in `components/core/crazyflie/modules/`. The exact variable names depend on the axis and level:
+
+    - Rate PID: `pid_attitude_rate_roll_kp`, `pid_attitude_rate_roll_ki`, `pid_attitude_rate_roll_kd` (and equivalents for pitch/yaw)
+    - Attitude PID: `pid_attitude_roll_kp`, `pid_attitude_roll_ki`, `pid_attitude_roll_kd` (and equivalents for pitch/yaw)
+
+    All are exposed via `PARAM_ADD` and visible in cfclient.
+  </Accordion>
+  <Accordion title="Tilt compensation">
+    The boolean `tiltCompensationEnabled` (in `controller_pid.c`) scales thrust by `sensfusion6GetInvThrustCompensationForTilt()` when the drone is banked, maintaining altitude through maneuvers. Enable this after basic PID tuning is complete.
+  </Accordion>
+</AccordionGroup>
+
+<Note>
+After finding stable values in cfclient, record them and write the final gains into the appropriate header or source files in `components/core/crazyflie/modules/`. Reflash to make them permanent. The cfclient parameter values are always reset to their compiled defaults on power cycle.
+</Note>

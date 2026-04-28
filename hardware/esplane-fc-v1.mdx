@@ -1,0 +1,122 @@
+---
+title: "ESPlane-FC-V1 board reference (ESP32)"
+description: "Hardware reference for the ESPlane-FC-V1 (ESP32-WROOM-32D): component list, IO pinout, LED status codes, and required GPIO14 jumper and flash voltage setup."
+---
+
+The ESPlane-FC-V1 is the older ESP32-based version of the ESP-Drone flight controller. Unlike the all-in-one ESP32-S2-Drone V1.2, this board requires a separate drone frame to be assembled before flight. It uses the ESP32-WROOM-32D module paired with an MPU6050 IMU, and requires two extra hardware and firmware setup steps that are not needed on the ESP32-S2 boards.
+
+## Main controller
+
+| Chip   | Module           | Notes               |
+|--------|------------------|---------------------|
+| ESP32  | ESP32-WROOM-32D  | Requires drone frame|
+
+## Sensor
+
+| Sensor  | Interface | Notes |
+|---------|-----------|-------|
+| MPU6050 | I2C0      | Must  |
+
+## Basic component list
+
+| Component                    | Qty | Notes                        |
+|------------------------------|-----|------------------------------|
+| Main board                   | 1   | ESP32-WROOM-32D + MPU6050    |
+| Drone frame                  | 1   |                              |
+| 46 mm propeller A            | 2   |                              |
+| 46 mm propeller B            | 2   |                              |
+| 300 mAh 1s LiPo battery      | 1   |                              |
+| 1s LiPo battery charging panel | 1 |                              |
+
+## LED status codes
+
+```c
+#define LINK_LED         LED_BLUE
+//#define CHG_LED        LED_RED
+#define LOWBAT_LED       LED_RED
+//#define LINK_DOWN_LED  LED_BLUE
+#define SYS_LED          LED_GREEN
+#define ERR_LED1         LED_RED
+#define ERR_LED2         LED_RED
+```
+
+| Status       | LED   | Action   |
+|--------------|-------|----------|
+| SENSORS READY | BLUE | Fully lit |
+| SYSTEM READY  | BLUE | Fully lit |
+| UDP_RX        | GREEN| Blinking  |
+
+## Main board IO definitions
+
+| Pin    | Function    | Notes               |
+|--------|-------------|---------------------|
+| GPIO21 | SDA         | I2C0 data           |
+| GPIO22 | SCL         | I2C0 clock          |
+| GPIO14 | SRV_2       | MPU6050 interrupt   |
+| GPIO16 | RX2         |                     |
+| GPIO17 | TX2         |                     |
+| GPIO27 | SRV_3       | BUZZ+               |
+| GPIO26 | SRV_4       | BUZZ-               |
+| GPIO23 | LED_RED     | LED_1               |
+| GPIO5  | LED_GREEN   | LED_2               |
+| GPIO18 | LED_BLUE    | LED_3               |
+| GPIO4  | MOT_1       |                     |
+| GPIO33 | MOT_2       |                     |
+| GPIO32 | MOT_3       |                     |
+| GPIO25 | MOT_4       |                     |
+| GPIO35 | ADC_7_BAT   | VBAT/2              |
+
+## ESPlane + PMW3901 pin allocation
+
+When attaching the position-hold extension board (PMW3901), pin assignments shift to accommodate the SPI bus on the HSPI interface:
+
+| Pin    | Function     | Notes               |
+|--------|--------------|---------------------|
+| GPIO21 | SDA          | I2C0 data           |
+| GPIO22 | SCL          | I2C0 clock          |
+| GPIO12 | MISO/SRV_1   | HSPI                |
+| GPIO13 | MOSI         | HSPI                |
+| GPIO14 | SCLK/SRV_2   | HSPI                |
+| GPIO15 | CS0\*        | HSPI                |
+| GPIO16 | RX2          |                     |
+| GPIO17 | TX2          |                     |
+| GPIO19 | interrupt    | MPU6050 interrupt   |
+| GPIO27 | SRV_3        | BUZZ+               |
+| GPIO26 | SRV_4        | BUZZ-               |
+| GPIO23 | LED_RED      | LED_1               |
+| GPIO5  | LED_GREEN    | LED_2               |
+| GPIO18 | LED_BLUE     | LED_3               |
+| GPIO4  | MOT_1        |                     |
+| GPIO33 | MOT_2        |                     |
+| GPIO32 | MOT_3        |                     |
+| GPIO25 | MOT_4        |                     |
+| GPIO35 | ADC_7_BAT    | VBAT/2              |
+
+\* Only the first device on the SPI bus can use CS0.
+
+## Required hardware and firmware setup
+
+<Warning>
+To use ESP-Drone firmware on ESPlane-FC-V1, you must connect **GPIO14** of the ESP32-WROOM-32D to the **INT pin** of the MPU6050 using a jumper wire. Without this connection, the IMU interrupt will not reach the ESP32.
+</Warning>
+
+<Warning>
+On ESPlane-FC-V1, IO12 controls flash voltage strapping. If left unconfigured, powering the board on can inadvertently switch the flash voltage and cause boot failures. Fix the flash voltage to 3.3 V permanently by running:
+
+```bash
+espefuse.py --port /dev/ttyUSB0 set_flash_voltage 3.3V
+```
+
+This command burns an eFuse and is irreversible. Verify you have the correct port before running it.
+</Warning>
+
+## Firmware configuration note
+
+ESP32 requires a larger base stack size than ESP32-S2. In menuconfig, set `BASE_STACK_SIZE` to **2048** for ESP32 (the default for ESP32-S2 is 1024).
+
+## Schematics and PCB files
+
+The following design files are available in the repository under `docs/_static/ESPlane_FC_V1/`:
+
+- **Schematic_ESPlane_FC_V1** — full schematic for the ESPlane-FC-V1 board
+- **PCB_ESPlane_FC_V1** — PCB layout for the ESPlane-FC-V1 board

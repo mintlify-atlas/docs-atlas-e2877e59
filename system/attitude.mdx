@@ -1,0 +1,186 @@
+---
+title: "Attitude estimation and flight controllers"
+description: "ESP-Drone supports complementary and Kalman filter estimation plus three controllers — PID, Mellinger, and INDI — with configuration and selection guidance."
+---
+
+The flight-control stack has two independent layers: an estimator that tracks what the drone is doing, and a controller that decides what to do about it. ESP-Drone inherits both layers from Crazyflie and supports two estimators (complementary filter and extended Kalman filter) plus three controllers (PID, Mellinger, and INDI). Only PID has been fully tested and tuned on ESP-Drone hardware; use the others with care.
+
+## Attitude estimation
+
+The estimator runs inside the STABILIZER loop on every tick. It consumes raw sensor data and produces a `state_t` — the drone's current attitude, angular velocity, and position — that the controller reads.
+
+<Tabs>
+  <Tab title="Complementary filter">
+    The complementary filter fuses gyroscope integration (accurate over short time windows) with accelerometer and magnetometer measurements (accurate over long time windows). It is fast, uses minimal CPU, and is the right choice for basic stabilize mode.
+
+    The filter is implemented in `modules/src/estimator_complementary.c`. It does not model position, so position-hold mode is not available when this estimator is active.
+
+    **Use when:** you need the lowest possible CPU overhead, or you are running on ESP32-S2 and cannot spare cycles for Kalman.
+  </Tab>
+  <Tab title="Kalman filter">
+    The extended Kalman filter (EKF) models drone position and velocity in addition to attitude. It provides more accurate state estimates, especially under rapid maneuvers or when sensor noise is high.
+
+    The filter is implemented in `modules/src/estimator_kalman.c` and `modules/src/kalman_core.c`. On ESP32-S2 (single core), the KALMAN task must be run at priority 1 rather than 2 — see [Architecture](/system/architecture) for the priority table — otherwise the task watchdog fires.
+
+    **Use when:** position-hold mode is required. The EKF is mandatory for any setpoint that commands a position target rather than an attitude target.
+
+    <Warning>
+    Kalman filtering is significantly more CPU-intensive than complementary filtering. On ESP32-S2, watch for task watchdog triggers if you raise the Kalman task priority above 1.
+    </Warning>
+  </Tab>
+</Tabs>
+
+## Switching the estimator at runtime
+
+The active estimator type is a `PARAM`-exposed variable in the `stabilizer` group:
+
+```c
+PARAM_ADD(PARAM_UINT8, estimator, &estimatorType)
+```
+
+You can change it live in cfclient's Parameter tab without reflashing. The STABILIZER loop detects the change and calls `stateEstimatorSwitchTo()` on the next tick.
+
+## Flight controllers
+
+Three controllers are available. All implement the same interface so the STABILIZER loop can switch between them at runtime.
+
+```c
+// modules/src/controller.c
+static ControllerFcns controllerFunctions[] = {
+  {.init = 0, .test = 0, .update = 0, .name = "None"}, // Any
+  {.init = controllerPidInit,      .test = controllerPidTest,      .update = controllerPid,      .name = "PID"},
+  {.init = controllerMellingerInit,.test = controllerMellingerTest,.update = controllerMellinger,.name = "Mellinger"},
+  {.init = controllerINDIInit,     .test = controllerINDITest,     .update = controllerINDI,     .name = "INDI"},
+};
+```
+
+Call `controllerInit(ControllerType controller)` to select a controller. The default is `ControllerTypePID`. The active controller is also exposed as a `PARAM` variable for live switching from cfclient.
+
+<Tabs>
+  <Tab title="PID">
+    The PID (Proportional-Integral-Derivative) controller is the default and the only controller that has been fully tested and tuned on ESP-Drone. It corrects current error (P), accumulated past error (I), and predicted future error (D) simultaneously.
+
+    **Two-level cascade structure**
+
+    Each of the three control axes — roll, pitch, and yaw — has both a Rate controller and an Attitude controller:
+
+    - **Attitude controller** (`attitudeControllerCorrectAttitudePID`): inputs the current and desired angles, outputs a desired angular rate.
+    - **Rate controller** (`attitudeControllerCorrectRatePID`): inputs the current angular rate (from gyro) and the desired rate, outputs the actuator command.
+
+    The two levels can run at different frequencies and be individually tuned. By default, roll and pitch use full cascade (ANGLE mode), and yaw uses Rate-only mode:
+
+    ```c
+    // crtp_commander_rpyt.c
+    static RPYType stabilizationModeRoll  = ANGLE; // Current stabilization type of roll
+    static RPYType stabilizationModePitch = ANGLE; // Current stabilization type of pitch
+    static RPYType stabilizationModeYaw   = RATE;  // Current stabilization type of yaw
+    ```
+
+    **Full `controllerPid()` implementation**
+
+    ```c
+    void controllerPid(control_t *control, setpoint_t *setpoint,
+                       const sensorData_t *sensors,
+                       const state_t *state,
+                       const uint32_t tick)
+    {
+      if (RATE_DO_EXECUTE(ATTITUDE_RATE, tick)) {
+        // Rate-controlled YAW moves the YAW angle setpoint
+        if (setpoint->mode.yaw == modeVelocity) {
+           attitudeDesired.yaw += setpoint->attitudeRate.yaw * ATTITUDE_UPDATE_DT;
+          while (attitudeDesired.yaw > 180.0f)
+            attitudeDesired.yaw -= 360.0f;
+          while (attitudeDesired.yaw < -180.0f)
+            attitudeDesired.yaw += 360.0f;
+        } else {
+          attitudeDesired.yaw = setpoint->attitude.yaw;
+        }
+      }
+
+      if (RATE_DO_EXECUTE(POSITION_RATE, tick)) {
+        positionController(&actuatorThrust, &attitudeDesired, setpoint, state);
+      }
+
+      if (RATE_DO_EXECUTE(ATTITUDE_RATE, tick)) {
+        // Switch between manual and automatic position control
+        if (setpoint->mode.z == modeDisable) {
+          actuatorThrust = setpoint->thrust;
+        }
+        if (setpoint->mode.x == modeDisable || setpoint->mode.y == modeDisable) {
+          attitudeDesired.roll = setpoint->attitude.roll;
+          attitudeDesired.pitch = setpoint->attitude.pitch;
+        }
+
+        attitudeControllerCorrectAttitudePID(
+            state->attitude.roll, state->attitude.pitch, state->attitude.yaw,
+            attitudeDesired.roll, attitudeDesired.pitch, attitudeDesired.yaw,
+            &rateDesired.roll, &rateDesired.pitch, &rateDesired.yaw);
+
+        if (setpoint->mode.roll == modeVelocity) {
+          rateDesired.roll = setpoint->attitudeRate.roll;
+          attitudeControllerResetRollAttitudePID();
+        }
+        if (setpoint->mode.pitch == modeVelocity) {
+          rateDesired.pitch = setpoint->attitudeRate.pitch;
+          attitudeControllerResetPitchAttitudePID();
+        }
+
+        attitudeControllerCorrectRatePID(
+            sensors->gyro.x, -sensors->gyro.y, sensors->gyro.z,
+            rateDesired.roll, rateDesired.pitch, rateDesired.yaw);
+
+        attitudeControllerGetActuatorOutput(
+            &control->roll, &control->pitch, &control->yaw);
+
+        control->yaw = -control->yaw;
+      }
+
+      if (tiltCompensationEnabled) {
+        control->thrust = actuatorThrust / sensfusion6GetInvThrustCompensationForTilt();
+      } else {
+        control->thrust = actuatorThrust;
+      }
+
+      if (control->thrust == 0) {
+        control->thrust = 0;
+        control->roll   = 0;
+        control->pitch  = 0;
+        control->yaw    = 0;
+        attitudeControllerResetAllPID();
+        positionControllerResetAllPID();
+        attitudeDesired.yaw = state->attitude.yaw;
+      }
+    }
+    ```
+
+    When `tiltCompensationEnabled` is set, thrust is divided by `sensfusion6GetInvThrustCompensationForTilt()` to compensate for reduced vertical thrust when the drone is banked.
+
+    See [Tune PID parameters](/system/pid-tuning) for the full tuning procedure.
+  </Tab>
+  <Tab title="Mellinger">
+    The Mellinger controller is an all-in-one controller. Instead of a cascade of attitude and rate loops, it directly computes the thrust required at each motor from a target position and velocity vector. It is derived from the minimum-snap trajectory work published in:
+
+    > D. Mellinger and V. Kumar, "Minimum snap trajectory generation and control for quadrotors," *ICRA 2011*.
+
+    The controller is implemented in `modules/src/controller_mellinger.c`. It is well-suited to aggressive trajectory tracking where the cascade PID structure introduces lag, but it requires accurate position feedback (Kalman estimator) and carefully tuned gains.
+
+    <Warning>
+    Mellinger controller gains have not been tuned for ESP-Drone. Test in a restrained or low-thrust configuration before free flight.
+    </Warning>
+  </Tab>
+  <Tab title="INDI">
+    INDI (Incremental Nonlinear Dynamic Inversion) is a model-free controller that processes angular rate errors immediately without relying on a pre-computed plant model. It can be used alongside the PID attitude controller: INDI handles the rate loop while PID handles the outer angle loop, giving faster angular response than a pure PID cascade.
+
+    The controller is implemented in `modules/src/controller_indi.c`. It is based on:
+
+    > E. Smeur et al., "Adaptive Incremental Nonlinear Dynamic Inversion for Attitude Control of Micro Air Vehicles," *Journal of Guidance, Control, and Dynamics*, 2016.
+
+    <Warning>
+    INDI parameters have not been tuned for ESP-Drone. Start with conservative gains and test with the drone physically constrained.
+    </Warning>
+  </Tab>
+</Tabs>
+
+<Note>
+Only the PID controller has been fully tested and its parameters tuned on ESP-Drone hardware. When using Mellinger or INDI, tune parameters carefully and ensure a safe test environment before free flight.
+</Note>

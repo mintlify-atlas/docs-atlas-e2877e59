@@ -1,0 +1,298 @@
+---
+title: "Sensor drivers: MPU6050, VL53L1X, and PMW3901"
+description: "Implementation details for the three key sensors in ESP-Drone: the MPU6050 IMU over I2C, VL53L1X ToF ranging sensor, and PMW3901 optical flow sensor over SPI."
+---
+
+ESP-Drone relies on three primary sensors for stable flight: the **MPU6050** 6-axis IMU for attitude estimation, the **VL53L1X** time-of-flight sensor for height-hold mode, and the **PMW3901** optical flow sensor for horizontal position-hold. Each has its own driver under `components/drivers/`, and each is registered with the flight control kernel through the `sensorsImplementation_t` interface in `components/core/crazyflie/hal/src/sensors.c`.
+
+<AccordionGroup>
+
+<Accordion title="MPU6050 — 6-axis IMU (I2C)">
+
+### Overview
+
+The MPU6050 is a 6-axis Motion Tracking device that combines a 3-axis gyroscope, a 3-axis accelerometer, and an on-chip Digital Motion Processor (DMP). The gyroscope detects rotation through the Coriolis-effect vibration of a resonating structure sensed by a capacitive element; the accelerometer detects capacitance changes caused by proof-mass displacement.
+
+**Measure ranges:**
+- Gyroscope full-scale: ±250, ±500, ±1000, or ±2000 °/s
+- Accelerometer full-scale: ±2, ±4, ±8, or ±16 g
+
+### Key features
+
+| Feature | Details |
+|---|---|
+| AUX I2C bus | Connects external magnetometer; operates in I2C Master or Pass-Through mode |
+| FIFO | 1024-byte buffer; stores gyro, accel, temperature, AUX, and FSYNC data |
+| DLPF | Configurable digital low-pass filter; enabled → 1 kHz accel output, disabled → 8 kHz |
+| FSYNC | External frame-synchronization pin, configurable via `EXT_SYNC_SET` in Register 26 |
+| DMP | On-chip quaternion computation; offloads attitude math from the main CPU; can trigger an interrupt |
+
+### Initialization sequence
+
+Initialize the MPU6050 in this exact order:
+
+1. **Reset** — write `1` to `PWR_MGMT_1` bit 7; the chip sets bit 6 (SLEEP) automatically after reset.
+2. **Wake up** — write `0` to `PWR_MGMT_1` bit 6 to exit sleep mode.
+3. **Set clock source** — select the PLL gyroscope reference for improved stability.
+4. **Set ranges** — configure `GYRO_CONFIG` and `ACCEL_CONFIG`.
+5. **Set sample rate** — configure `SMPLRT_DIV`.
+6. **Configure DLPF** — write `CONFIG` register (optional but recommended).
+
+### Key registers
+
+| Register | Typical value | Feature |
+|---|---|---|
+| `PWR_MGMT_1` | `0x00` | Normal enable (no sleep, no cycle, no reset) |
+| `SMPLRT_DIV` | `0x07` | Gyroscope sample rate 125 Hz |
+| `CONFIG` | `0x06` | DLPF filter frequency 5 Hz |
+| `GYRO_CONFIG` | `0x18` | ±2000 °/s, no self-test |
+| `ACCEL_CONFIG` | `0x01` | ±2 g, no self-test |
+
+**Sample rate formula:**
+
+```text
+Sample Rate = Gyroscope Output Rate / (1 + SMPLRT_DIV)
+```
+
+Gyroscope Output Rate is 8 kHz when the DLPF is disabled (`DLPF_CFG = 0` or `7`) and 1 kHz when enabled. Setting `SMPLRT_DIV = 7` with the DLPF disabled produces a 1 kHz interrupt signal.
+
+**Register 117 — WHO_AM_I:** bits \[6:1\] store the device address, defaulting to `0x68`. The AD0 pin value is not reflected in this register.
+
+**Register 107 — PWR_MGMT_1:**
+- `DEVICE_RESET` (bit 7) — resets all registers to defaults when set.
+- `SLEEP` (bit 6) — puts the chip into sleep mode when set.
+- `CYCLE` (bit 5) — when set with SLEEP cleared, the chip cycles between sleep and a single-sample wakeup at the rate set by `LP_WAKE_CTRL`.
+
+**Data registers:** accelerometer measurements are in registers 59–64, temperature in 65–66, gyroscope in 67–72. All values are big-endian signed integers.
+
+</Accordion>
+
+<Accordion title="VL53L1X — Time-of-Flight ranging sensor (I2C)">
+
+### Overview
+
+The VL53L1X is an ST time-of-flight ranging sensor. It integrates a laser transmitter and a SPAD infrared receiver into a single package. The chip calculates distance by measuring the round-trip flight time of photons, reaching up to **400 cm** — twice the range of the older VL53L0X (200 cm). The I2C bus supports up to 400 kHz; pull-up resistor selection depends on bus voltage and capacitance.
+
+**Blind spot:** 3–4 cm. Effective range: 3–200 cm (VL53L0X) / 3–400 cm (VL53L1X).
+
+<Note>
+Measurement performance is environment-dependent. In dark conditions the sensor reaches its maximum range. In bright outdoor conditions, solar interference reduces accuracy; use barometric altitude in those scenarios.
+</Note>
+
+### Precision modes
+
+| Mode | Measurement time (ms) | Range (m) | Use case |
+|---|---|---|---|
+| Default | 30 | 1.2 | Standard indoor use |
+| High Precision | 200 | 1.2 ±3% | Precise distance measurement |
+| Long Range | 33 | 2 | Dark environments |
+| High Speed | 20 | 1.2 ±5% | Speed priority, reduced precision |
+
+### Work modes
+
+The `XSHUT` pin controls the power state:
+
+- **HW Standby** — `XSHUT` pulled low; sensor power is off.
+- **SW Standby** — `XSHUT` pulled high; sensor enters Boot then SW Standby.
+
+If the host does not need to manage power states, leave `XSHUT` pulled up by default. `GPIO1` is the interrupt output pin; it pulls low when measurement data is ready.
+
+### Initialization
+
+The initialization steps below must be performed in order. Only `VL53L1_SetUserROI` is optional.
+
+```c
+void vl53l1_init() {
+    int status = VL53L1_WaitDeviceBooted(Dev);     // 1. Wait for HW init
+    status = VL53L1_DataInit(Dev);                 // 2. Data initialization
+    status = VL53L1_StaticInit(Dev);               // 3. Static init, load parameters
+    status = VL53L1_SetDistanceMode(Dev, VL53L1_DISTANCEMODE_LONG); // 4. Ranging mode
+    status = VL53L1_SetMeasurementTimingBudgetMicroSeconds(Dev, 50000); // 5. Max wait time
+    status = VL53L1_SetInterMeasurementPeriodMilliSeconds(Dev, 100);    // 6. Interval
+    status = VL53L1_SetUserROI(Dev, &Roi0);        // 7. ROI (optional)
+    status = VL53L1_StartMeasurement(Dev);          // 8. Start
+    if (status) {
+        printf("VL53L1_StartMeasurement failed \n");
+        while (1);
+    }
+}
+```
+
+The Region-of-Interest (ROI) can be configured from a minimum of 4×4 to a maximum of 16×16 pixels. Configuring a smaller ROI reduces noise but narrows the field of view.
+
+### Ranging modes
+
+<Tabs>
+
+<Tab title="Polling mode">
+
+In polling mode, the driver loops until measurement data is ready, then reads and clears the result:
+
+```c
+/* Autonomous ranging loop */
+static void AutonomousLowPowerRangingTest(void)
+{
+    static VL53L1_RangingMeasurementData_t RangingData;
+    VL53L1_UserRoi_t Roi1;
+    int roi = 0;
+    float left = 0, right = 0;
+
+    do { /* polling mode */
+        int status = VL53L1_WaitMeasurementDataReady(Dev);
+        if (!status) {
+            status = VL53L1_GetRangingMeasurementData(Dev, &RangingData);
+            if (status == 0) {
+                if (roi & 1) {
+                    left = RangingData.RangeMilliMeter;
+                    printf("L %3.1f R %3.1f\n", right / 10.0, left / 10.0);
+                } else {
+                    right = RangingData.RangeMilliMeter;
+                }
+            }
+            if (++roi & 1) {
+                status = VL53L1_SetUserROI(Dev, &Roi1);
+            } else {
+                status = VL53L1_SetUserROI(Dev, &Roi0);
+            }
+            status = VL53L1_ClearInterruptAndStartMeasurement(Dev);
+        }
+    } while (1);
+}
+```
+
+After each read, call `VL53L1_ClearInterruptAndStartMeasurement` to clear the interrupt flag and start the next measurement.
+
+</Tab>
+
+<Tab title="Interrupt mode">
+
+In interrupt mode, `GPIO1` pulls low when data is ready. The host configures a GPIO interrupt handler that calls `VL53L1_GetRangingMeasurementData` on the falling edge of `GPIO1`, then clears the interrupt with `VL53L1_ClearInterruptAndStartMeasurement`.
+
+This approach removes the blocking `VL53L1_WaitMeasurementDataReady` poll from the main task, reducing CPU load in the height-hold control loop.
+
+</Tab>
+
+</Tabs>
+
+### Calibration
+
+Calibration is required when a mask, protective cover, or window is installed over the sensor receiver, because this changes the transmission rate.
+
+Call the APIs in this exact order:
+
+```c
+static VL53L1_CalibrationData_t vl53l1_calibration(VL53L1_Dev_t *dev)
+{
+    int status;
+    int32_t targetDistanceMilliMeter = 703;
+    VL53L1_CalibrationData_t calibrationData;
+    status = VL53L1_WaitDeviceBooted(dev);
+    status = VL53L1_DataInit(dev);
+    status = VL53L1_StaticInit(dev);
+    status = VL53L1_SetPresetMode(dev, VL53L1_PRESETMODE_AUTONOMOUS);
+    status = VL53L1_PerformRefSpadManagement(dev);
+    status = VL53L1_PerformOffsetCalibration(dev, targetDistanceMilliMeter);
+    status = VL53L1_PerformSingleTargetXTalkCalibration(dev, targetDistanceMilliMeter);
+    status = VL53L1_GetCalibrationData(dev, &calibrationData);
+    return calibrationData;
+}
+```
+
+Alternatively, use the STM official PC GUI (`STSW-IMG008`) with an `STM32F401RE Nucleo` board to obtain reference calibration values, then pass them in during `VL53L1_DataInit`.
+
+</Accordion>
+
+<Accordion title="PMW3901 — Optical flow sensor (SPI)">
+
+### Overview
+
+The PMW3901 is PixArt's high-precision, low-power optical navigation sensor. It reports X-Y frame-to-frame motion over a 4-wire SPI interface. In ESP-Drone, downward-facing PMW3901 data feeds the horizontal position-hold controller via `position_controller_pid.c`.
+
+**Main parameters:**
+
+| Parameter | Value |
+|---|---|
+| Supply voltage VDD | 1.8–2.1 V |
+| Supply voltage VDDIO | 1.8–3.6 V |
+| Working range | 80 mm to infinity |
+| Interface | 4-wire SPI @ 2 MHz |
+| Package | 28-pin COB, 6 × 6 × 2.28 mm |
+
+<Note>
+The sensor operates at 1.8 V internally. Because ESP32 GPIO is at 3.3 V, VDD and VDDIO are supplied at different voltages on ESP-Drone hardware.
+</Note>
+
+### Power-up sequence
+
+Although the PMW3901 performs an internal power-up self-reset, always write the `Power_Up_Reset` register explicitly on every power application:
+
+1. Apply VDDIO first, then VDD, with no more than 100 ms between supplies. Wait for all supplies to stabilise.
+2. Wait at least **40 ms**.
+3. Drive `NCS` high, then low to reset the SPI port.
+4. Write `0x5A` to the `Power_Up_Reset` register (`0x3A`).
+5. Wait at least **1 ms**.
+6. Read registers `0x02`, `0x03`, `0x04`, `0x05`, and `0x06` once, regardless of the motion pin state.
+7. Write the performance optimisation registers listed in the PMW3901MB datasheet section 8.2.
+
+### Key structs
+
+**`opFlow_t`** — holds processed optical flow output used by the flight controller:
+
+```c
+typedef struct opFlow_s {
+    float pixSum[2];       /* accumulated pixels since takeoff */
+    float pixComp[2];      /* pixel error compensation for tilt */
+    float pixValid[2];     /* tilt-compensated valid pixels */
+    float pixValidLast[2]; /* previous valid pixels */
+    float deltaPos[2];     /* displacement between frames, unit: cm */
+    float deltaVel[2];     /* instantaneous velocity, unit: cm/s */
+    float posSum[2];       /* accumulated displacement, unit: cm */
+    float velLpf[2];       /* low-pass filtered velocity, unit: cm/s */
+    bool isOpFlowOk;       /* sensor health flag */
+    bool isDataValid;      /* data is valid at current height */
+} opFlow_t;
+```
+
+**`motionBurst_t`** — raw SPI burst-read result:
+
+```c
+typedef struct motionBurst_s {
+    union {
+        uint8_t motion;
+        struct {
+            uint8_t frameFrom0    : 1;
+            uint8_t runMode       : 2;
+            uint8_t reserved1     : 1;
+            uint8_t rawFrom0      : 1;
+            uint8_t reserved2     : 2;
+            uint8_t motionOccured : 1;
+        };
+    };
+    uint8_t  observation;   /* should be 0xBF when sensor is healthy */
+    int16_t  deltaX;        /* X-axis frame delta */
+    int16_t  deltaY;        /* Y-axis frame delta */
+    uint8_t  squal;         /* motion quality / credibility */
+    uint8_t  rawDataSum;    /* sum of raw pixel data in frame */
+    uint8_t  maxRawData;    /* maximum raw pixel value */
+    uint8_t  minRawData;    /* minimum raw pixel value */
+    uint16_t shutter;       /* auto-adjusted exposure; use with squal to validate data */
+} __attribute__((packed)) motionBurst_t;
+```
+
+The `observation` field should equal `0xBF` during normal operation; any other value indicates an EFT/B or ESD fault. Use `shutter` together with `squal` to determine whether motion data is trustworthy.
+
+### Programming notes
+
+- **Sensor fault detection** — if `deltaX` and `deltaY` remain `0` for 1 second, an error has occurred; suspend the optical flow task.
+- **Lens orientation** — the sensor must face downward. Because motion is relative, the displacement reported is opposite to the drone's actual travel direction; invert `deltaX`/`deltaY` before feeding into the position controller.
+- **Enable order** — activate position-hold only after height-hold is stable and providing accurate altitude. Accurate height is required to convert pixel displacement to real-world centimetres.
+- **Tilt compensation** — apply tilt compensation so that sensor output remains stable when the drone pitches or rolls. The compensation pipeline is:
+  1. Actual accumulated pixels = raw accumulated pixels − tilt compensation pixels.
+  2. Pixel delta = actual accumulated pixels − last actual pixels.
+  3. Displacement delta = pixel delta × scale coefficient (set to 0 when height < 5 cm).
+  4. Integrate displacement delta for position; differentiate for velocity; low-pass filter velocity; clamp velocity for safety.
+- **State estimator integration** — position and velocity from the optical flow are fused with accelerometer data in `state_estimator.c`, and the result feeds the PID loops in `position_pid.c`.
+
+</Accordion>
+
+</AccordionGroup>

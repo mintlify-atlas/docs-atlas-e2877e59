@@ -1,0 +1,98 @@
+---
+title: "Wi-Fi configuration and performance"
+description: "Configure ESP-Drone's Wi-Fi AP mode, compare ESP32 vs ESP32-S2 specs, extend communication range, and understand the Wi-Fi programming framework in ESP-IDF."
+---
+
+ESP-Drone runs its Wi-Fi interface in Access Point (AP) mode. The drone broadcasts its own network; your phone or PC connects to it as a station. All UDP and CRTP traffic flows over this link. The two supported chips — ESP32 and ESP32-S2 — have slightly different Wi-Fi feature sets, which affects protocol support and maximum range.
+
+## Default AP credentials
+
+When the firmware boots it reads the last three octets of the AP MAC address and appends them to the base SSID defined in `menuconfig`.
+
+| Setting | Default value |
+|---|---|
+| SSID | `ESP-DRONE_AABBCCDDEEFF` (all 6 MAC bytes in hex) |
+| Password | `12345678` |
+| Auth mode | WPA/WPA2-PSK |
+
+The MAC-derived suffix (`%02X%02X%02X%02X%02X%02X` from `wifi_esp32.c`) ensures each drone broadcasts a unique SSID, so multiple drones can coexist on the same floor without collisions. Both the base SSID (`ESP-DRONE`) and password are configurable via `CONFIG_WIFI_BASE_SSID` and `CONFIG_WIFI_PASSWORD` in `menuconfig → ESPDrone Config → wireless config`.
+
+## Wi-Fi performance
+
+<Tabs>
+  <Tab title="ESP32">
+    | Item | Value |
+    |---|---|
+    | Mode | STA, AP, STA+AP |
+    | Protocol | IEEE 802.11b/g/n, 802.11 LR (Espressif) |
+    | Security | WPA, WPA2, WPA2-Enterprise, WPS |
+    | Features | AMPDU, HT40, QoS |
+    | Max distance | 1 km (Espressif agreement) |
+    | Transfer rate | 20 Mbit/s TCP, 30 Mbit/s UDP |
+
+    The ESP32 supports Espressif's proprietary **802.11 LR** (Long Range) mode, which trades throughput for extended range at the PHY level. Protocol switching is done in software.
+
+    For the full feature list see the [ESP32 Wi-Fi Feature List](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-guides/wifi.html#esp32-wi-fi-feature-list).
+  </Tab>
+  <Tab title="ESP32-S2">
+    | Item | Value |
+    |---|---|
+    | Mode | STA, AP, STA+AP |
+    | Protocol | IEEE 802.11b/g/n |
+    | Security | WPA, WPA2, WPA2-Enterprise, WPS |
+    | Features | AMPDU, HT40, QoS |
+    | Max distance | 1 km (Espressif agreement) |
+    | Transfer rate | 20 Mbit/s TCP, 30 Mbit/s UDP |
+
+    The ESP32-S2 does not support 802.11 LR. In all other respects the performance figures match the ESP32.
+
+    For the full feature list see the [ESP32-S2 Wi-Fi Feature List](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s2/api-guides/wifi.html#esp32-s2-wi-fi-feature-list).
+  </Tab>
+</Tabs>
+
+## Increasing Wi-Fi range
+
+The default TX power is conservative. Raising it to the hardware maximum extends range at the cost of slightly higher current draw.
+
+<Steps>
+  <Step title="Open menuconfig">
+    ```bash
+    idf.py menuconfig
+    ```
+  </Step>
+  <Step title="Navigate to the PHY setting">
+    Go to `Component config` → `PHY` → `Max WiFi TX power (dBm)`.
+  </Step>
+  <Step title="Set the value to 20">
+    Change the value to `20`. Save and exit. Rebuild and flash the firmware.
+  </Step>
+</Steps>
+
+<Tip>
+  This setting increases the PHY gain and directly extends the usable communication distance. The 1 km figure in the performance table assumes this power level under line-of-sight conditions.
+</Tip>
+
+## Wi-Fi programming framework
+
+ESP-Drone uses the standard ESP-IDF Wi-Fi stack. The full initialization and AP configuration is in `components/drivers/general/wifi/wifi_esp32.c`.
+
+<Steps>
+  <Step title="Initialize via the Wi-Fi Driver API">
+    The application calls `esp_wifi_*` functions (e.g., `esp_wifi_init`, `esp_wifi_set_mode`, `esp_wifi_start`) to bring up the radio. These are the only Wi-Fi calls the application needs to make.
+  </Step>
+  <Step title="Wi-Fi driver posts events">
+    The driver is transparent to application code. When a station connects or disconnects, the driver posts a `WIFI_EVENT` to the default event loop. Application code registers handlers with `esp_event_handler_instance_register`.
+  </Step>
+  <Step title="esp_netif handles default network events">
+    The `esp_netif` component provides default handlers for common events. When the drone is in AP mode and a client connects, `esp_netif` automatically starts the DHCP server so the client receives an IP address on the `192.168.43.0/24` subnet.
+  </Step>
+</Steps>
+
+<Warning>
+  Always obtain the Wi-Fi init config struct with `WIFI_INIT_CONFIG_DEFAULT()` before passing it to `esp_wifi_init`. Setting individual fields without first calling this macro leaves other fields uninitialised. When ESP-IDF adds new struct members during an SDK upgrade, uninitialized fields cause subtle and hard-to-diagnose bugs.
+
+  ```c
+  wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+  ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+  ```
+</Warning>

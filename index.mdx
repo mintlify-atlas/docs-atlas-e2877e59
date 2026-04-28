@@ -1,133 +1,71 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
-icon: 'star'
+title: "ESP-Drone: Wi-Fi Quadcopter Firmware for ESP32"
+description: "ESP-Drone is open-source quadcopter firmware for ESP32, ESP32-S2, and ESP32-S3. Build, fly, and control a drone over Wi-Fi from a mobile app or PC."
 ---
 
-## Setting up
+ESP-Drone is an open-source quadcopter firmware built on [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/release-v5.0/esp32s2/get-started/index.html) and ported from the [Crazyflie](https://www.bitcraze.io/) project. It runs on Espressif's ESP32, ESP32-S2, and ESP32-S3 SoCs and lets you control a drone over Wi-Fi from an Android/iOS app or the PC-based cfclient. The firmware supports stabilize mode, height-hold mode, and position-hold mode, with extensible hardware for adding sensors like optical flow and barometric pressure.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Set up your development environment, build the firmware, and fly your first ESP-Drone in minutes.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="App control" icon="mobile" href="/app-control">
+    Connect your Android or iOS device to the drone over Wi-Fi and configure flight settings.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Hardware reference" icon="microchip" href="/hardware/overview">
+    Explore supported boards, pin assignments, and extension sensor modules.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Flight control system" icon="gauge-high" href="/system/architecture">
+    Learn how the FreeRTOS task architecture, PID controllers, and Kalman filter work together.
   </Card>
-</Columns>
+  <Card title="Communication protocols" icon="wifi" href="/communication/overview">
+    Understand the Wi-Fi transport, UDP layer, and CRTP protocol used to control the drone.
+  </Card>
+  <Card title="Developer guide" icon="code" href="/developer/environment-setup">
+    Set up ESP-IDF, clone the repo, build for your target hardware, and extend the firmware.
+  </Card>
+</CardGroup>
 
-## Create beautiful pages
+## Key features
 
-Everything you need to create world-class documentation.
+<CardGroup cols={2}>
+  <Card title="Multiple flight modes" icon="plane">
+    Stabilize, height-hold, and position-hold modes — from basic flight to hands-free hovering.
+  </Card>
+  <Card title="Wi-Fi control" icon="signal">
+    Control the drone over 802.11b/g/n Wi-Fi from a mobile app or PC at up to 1 km range.
+  </Card>
+  <Card title="Multi-SoC support" icon="layer-group">
+    Targets ESP32, ESP32-S2, and ESP32-S3 with hardware-specific defaults via menuconfig.
+  </Card>
+  <Card title="Extensible sensors" icon="puzzle-piece">
+    Add barometer, compass, optical flow, and ToF sensors via I2C/SPI extension boards.
+  </Card>
+  <Card title="Online PID tuning" icon="sliders">
+    Tune PID parameters in real time through cfclient without reflashing firmware.
+  </Card>
+  <Card title="Crazyflie-compatible" icon="link">
+    Uses the CRTP protocol — compatible with cfclient, cflib, and the Crazyflie ecosystem.
+  </Card>
+</CardGroup>
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+## Get started
 
-## Make your content agent ready
+<Steps>
+  <Step title="Install ESP-IDF">
+    Install ESP-IDF `release/v5.0` and verify the environment with a hello-world build. See [Environment Setup](/developer/environment-setup).
+  </Step>
+  <Step title="Clone and build">
+    Clone the `esp-drone` repository, set your target (`esp32s2`, `esp32`, or `esp32s3`), and run `idf.py build`. See [Quickstart](/quickstart).
+  </Step>
+  <Step title="Flash and connect">
+    Flash the firmware to your board with `idf.py flash`. Connect your phone to the `ESP-DRONE_AABBCCDDEEFF` Wi-Fi AP and open the ESP-Drone app.
+  </Step>
+  <Step title="Fly">
+    Tap **Connect** in the app, slide the thrust controller gently upward, and take off. See [App Control](/app-control) for full flight instructions.
+  </Step>
+</Steps>
 
-Make your docs work for humans and AI agents alike.
-
-<Columns cols={2}>
-  <Card
-    title="Prompt component"
-    icon="robot"
-    href="/agent-ready/prompt"
-  >
-    Embed shareable AI prompts readers can copy or open in Cursor.
-  </Card>
-  <Card
-    title="Visibility"
-    icon="eye"
-    href="/agent-ready/visibility"
-  >
-    Show different content to humans and agents reading your docs.
-  </Card>
-  <Card
-    title="Contextual menu"
-    icon="bolt"
-    href="/agent-ready/contextual"
-  >
-    Give readers one-click access to Claude, ChatGPT, Cursor, and more.
-  </Card>
-  <Card
-    title="AI coding tools"
-    icon="wand-magic-sparkles"
-    href="/ai-tools/claude-code"
-  >
-    Set up Claude Code, Cursor, or Windsurf with Mintlify's skill.
-  </Card>
-</Columns>
-
-## Need inspiration?
-
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Note>
+  ESP-Drone is in limited-support mode as of December 2022. Pull requests are still welcome. For bugs, open an issue on [GitHub](https://github.com/espressif/esp-drone).
+</Note>

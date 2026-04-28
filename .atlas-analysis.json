@@ -1,0 +1,84 @@
+{
+  "projectType": "general",
+  "projectName": "ESP-Drone",
+  "projectDescription": "An open-source quadcopter firmware for ESP32 and ESP32-S Series SoCs, controllable via Wi-Fi using a mobile app or PC client.",
+  "theme": "aspen",
+  "primaryColor": "#343434",
+  "lightColor": "#e8342c",
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Guide",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "app-control",
+              "cfclient"
+            ]
+          },
+          {
+            "group": "Hardware",
+            "pages": [
+              "hardware/overview",
+              "hardware/esp32-s2-drone",
+              "hardware/esplane-fc-v1",
+              "hardware/extension-boards"
+            ]
+          },
+          {
+            "group": "Flight Control System",
+            "pages": [
+              "system/architecture",
+              "system/sensors",
+              "system/attitude",
+              "system/pid-tuning"
+            ]
+          },
+          {
+            "group": "Communication",
+            "pages": [
+              "communication/overview",
+              "communication/crtp-protocol",
+              "communication/wifi"
+            ]
+          },
+          {
+            "group": "Developer Guide",
+            "pages": [
+              "developer/environment-setup",
+              "developer/code-structure",
+              "developer/drivers",
+              "developer/contributing"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Wi-Fi controlled quadcopter via mobile app (Android/iOS) or PC cfclient",
+    "Supports ESP32, ESP32-S2, and ESP32-S3 SoCs",
+    "Stabilize, Height-hold, and Position-hold flight modes",
+    "CRTP communication protocol (ported from Crazyflie)",
+    "FreeRTOS-based multi-task firmware architecture",
+    "PID, Mellinger, and INDI flight controllers",
+    "Kalman and complementary filter state estimation",
+    "Extensible hardware with deck/sensor extension boards",
+    "Online PID parameter tuning via cfclient",
+    "STEAM education and hobbyist use case"
+  ],
+  "publicApiSurface": [
+    "app_main() — firmware entry point in main/main.c",
+    "systemLaunch() — launches all FreeRTOS tasks",
+    "platformInit() — initializes target hardware platform",
+    "controllerInit(ControllerType) — selects PID/Mellinger/INDI controller",
+    "sensorsImplementation_t — sensor hardware abstraction interface",
+    "CRTP protocol ports: Console(0), Parameters(2), Commander(3), Logging(5), Localization(6), Generic Setpoint(7), Platform(13)",
+    "UDP port 2390 (drone) / 2399 (client) for CRTP-over-UDP transport",
+    "menuconfig (idf.py menuconfig) — configure target hardware, motor type, stack sizes, task priorities"
+  ]
+}

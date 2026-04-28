@@ -1,0 +1,147 @@
+---
+title: "Debug and tune ESP-Drone with cfclient"
+description: "Use the Crazyflie cfclient PC application to monitor flight data, tune PID parameters online, configure log blocks, and control the drone with a gamepad."
+---
+
+cfclient is the PC desktop application from the Crazyflie project. It implements the full CRTP protocol and provides a real-time interface for flight data visualization, online parameter tuning, logging, and gamepad-based control. Espressif has customized cfclient to meet ESP-Drone's specific needs. Use it when you need more visibility into the drone's state than the mobile app provides, or when you want to tune PID parameters without reflashing firmware.
+
+cfclient connects to the drone over Wi-Fi using UDP, the same network as the mobile app. You cannot use the mobile app and cfclient at the same time.
+
+## Install cfclient
+
+<Steps>
+  <Step title="Clone the customized repository">
+    Use the ESP-Drone fork of the crazyflie-clients-python repository, which includes configuration adjustments for Wi-Fi transport and ESP-Drone parameter layouts.
+
+    ```bash
+    git clone https://github.com/qljz1993/crazyflie-clients-python.git
+    ```
+  </Step>
+
+  <Step title="Change into the directory">
+    ```bash
+    cd crazyflie-clients-python
+    ```
+  </Step>
+
+  <Step title="Install the package">
+    ```bash
+    pip3 install -e .
+    ```
+
+    The `-e` flag installs in editable mode so you can modify the client source without reinstalling.
+  </Step>
+
+  <Step title="Launch cfclient">
+    ```bash
+    cfclient
+    ```
+
+    The cfclient GUI window opens. Before connecting to the drone, configure your input device.
+  </Step>
+</Steps>
+
+## Configure the input device
+
+If you want to fly with a gamepad rather than the mobile app, map the controller axes in cfclient before connecting to the drone.
+
+1. Open **Input device** settings in cfclient.
+2. Select your gamepad from the device list.
+3. Map the four main control axes: **Roll**, **Pitch**, **Yaw**, and **Thrust**.
+4. Assign a button to **Assisted control** for switching between normal and assisted flight modes.
+
+<Tip>
+  Follow the on-screen prompts in cfclient to detect axis directions. Push each joystick in one direction at a time and confirm it maps to the correct channel.
+</Tip>
+
+## Connect to the drone
+
+1. Power on the drone. Connect your PC to the `ESP-DRONE_AABBCCDDEEFF` Wi-Fi network — replace `AABBCCDDEEFF` with your drone's MAC address — (password: `12345678`).
+2. In cfclient, select the Wi-Fi interface and enter the drone's IP address (default gateway on the drone's AP network).
+3. Click **Connect**. cfclient uses UDP port 2399 on the client side and communicates with port 2390 on the drone.
+
+## Flight data panel
+
+On the **Flight Control** tab, the bottom-right panel shows live drone state:
+
+| Field | Description |
+|-------|-------------|
+| Target | Target angle commanded by the controller |
+| Actual | Measured angle from the IMU |
+| Thrust | Current thrust value |
+| M1 / M2 / M3 / M4 | Actual PWM output for each motor |
+
+This panel is useful for diagnosing trim issues and confirming that the IMU is reading the correct orientation.
+
+## Flight settings
+
+<AccordionGroup>
+  <Accordion title="Basic flight modes">
+    **Normal mode** — recommended for beginners. Restricts maximum angle and thrust to safe defaults.
+
+    **Advanced mode** — unlocks the full maximum angle and thrust range. Use only when you are comfortable with the drone's handling.
+  </Accordion>
+  <Accordion title="Assisted modes">
+    Assisted modes require specific hardware extension boards. Select an assisted mode using the **Assisted control** button mapped on your gamepad, or from the Flight Settings panel.
+
+    | Mode | Required hardware | Behavior |
+    |------|-------------------|----------|
+    | Altitude-hold | Barometer (MS5611) | Maintains current flight altitude |
+    | Position-hold | Optical flow (PMW3901) + ToF (VL53L1X) | Maintains current horizontal position |
+    | Height-hold | ToF sensor | Holds fixed height; requires ≥ 40 cm altitude |
+    | Hover | Optical flow (PMW3901) + ToF (VL53L1X) | Hovers at 40 cm above take-off point |
+
+    <Note>
+      In assisted modes, the thrust axis controls height rather than direct motor output.
+    </Note>
+  </Accordion>
+  <Accordion title="Trim">
+    **Roll trim** — compensates for level installation deviation of the IMU along the roll axis (left/right movement).
+
+    **Pitch trim** — compensates for level installation deviation of the IMU along the pitch axis (forward/backward movement).
+
+    Apply small trim corrections if the drone drifts consistently in one direction on a calm day with no wind.
+  </Accordion>
+  <Accordion title="Advanced flight control">
+    | Parameter | Description |
+    |-----------|-------------|
+    | Max angle | Maximum pitch and roll angle (degrees) |
+    | Max yaw rate | Maximum allowed yaw rotation rate |
+    | Max thrust | Upper thrust limit |
+    | Min thrust | Lower thrust limit |
+    | Slew limit | Thrust level below which the slew rate is applied |
+    | Slew rate | Maximum rate of thrust decrease when below slew limit; prevents sudden drops |
+  </Accordion>
+</AccordionGroup>
+
+## Online PID tuning
+
+cfclient's **param** function lets you read and write any parameter defined in the firmware at runtime. Use it to tune PID gains without reflashing.
+
+1. In cfclient, open the **Parameters** tab.
+2. Expand the `pid_attitude` or `pid_rate` parameter groups.
+3. Double-click a value to edit it. The new value takes effect on the drone immediately.
+
+<Warning>
+  Parameter changes made through cfclient are held in RAM only. They are lost when the drone powers down. Once you have found good values, update them in the firmware source and reflash.
+</Warning>
+
+## Log configuration and real-time plotting
+
+cfclient's logging system lets you subscribe to any variable the firmware exposes through the log framework.
+
+**To set up a log block:**
+
+1. Open the **Log configuration** tab and define a new log block.
+2. Add variables to the block (for example, `gyro.x`, `gyro.y`, `gyro.z`, or `acc.x`, `acc.y`, `acc.z`).
+3. Open the **Log Blocks** tab to activate the block and set the sampling rate.
+
+**To view real-time waveforms:**
+
+1. Open the **Plotter** tab.
+2. Select the log block you configured.
+3. The plotter displays a live rolling waveform of the selected variables — useful for diagnosing oscillation or noise in gyro and accelerometer data.
+
+<Tip>
+  Plot gyroscope and accelerometer data side-by-side while holding the drone still to check for sensor noise before your first flight. Noisy data often indicates a hardware or mounting issue.
+</Tip>

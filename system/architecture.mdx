@@ -1,0 +1,164 @@
+---
+title: "Flight control system architecture"
+description: "How ESP-Drone's FreeRTOS task architecture works: startup sequence, task priorities, the STABILIZER pipeline, and the sensor-to-motor control loop."
+---
+
+ESP-Drone firmware is built on FreeRTOS and structured around a set of concurrent tasks. Each task owns a distinct responsibility — sensor reading, attitude estimation, flight control, communication, or system management. The highest-priority task, STABILIZER, drives the entire flight-control pipeline from raw sensor data through to motor power output. Understanding how these tasks are created, prioritized, and scheduled is the foundation for debugging flight behavior or porting to a new target.
+
+## Startup sequence
+
+The firmware entry point is `app_main()` in `main/main.c`. It initializes NVS flash for Wi-Fi, calls `platformInit()` to verify the hardware target, then calls `systemLaunch()` which creates the SYSTEM task. The SYSTEM task runs all module initialization and self-tests, then unblocks every other task via a semaphore (`canStartMutex`).
+
+```c
+void app_main()
+{
+    esp_err_t ret = nvs_flash_init();
+    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        ret = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(ret);
+
+    if (platformInit() == false) {
+        while (1); // halt if running on wrong hardware
+    }
+
+    systemLaunch();
+}
+```
+
+Inside `systemLaunch()`, a SYSTEM task is created. That task calls `systemInit()`, then initializes every subsystem in order: `commInit()`, `commanderInit()`, `estimatorKalmanTaskInit()`, `stabilizerInit()`, `soundInit()`, and `memInit()`. `stabilizerInit()` itself creates the STABILIZER task and seeds the sensor + controller pipelines.
+
+```c
+// modules/src/system.c — systemLaunch creates the SYSTEM task
+void systemLaunch(void)
+{
+  STATIC_MEM_TASK_CREATE(systemTask, systemTask, SYSTEM_TASK_NAME, NULL, SYSTEM_TASK_PRI);
+}
+```
+
+## Task list
+
+The following tasks are running during normal operation. CPU load, remaining stack, and priority are visible in the task dump printed over the debug console.
+
+| Task | Description |
+|------|-------------|
+| **PWRMGNT** | Monitors system battery voltage |
+| **CMDHL** | Application layer — processes high-level commands over CRTP |
+| **CRTP-RX** | Protocol layer — decodes incoming CRTP packets |
+| **CRTP-TX** | Protocol layer — encodes and sends CRTP packets |
+| **UDP-RX** | Transport layer — receives UDP packets over Wi-Fi |
+| **UDP-TX** | Transport layer — sends UDP packets over Wi-Fi |
+| **WIFILINK** | Bridges the CRTP protocol layer and the UDP transport layer |
+| **SENSORS** | Reads hardware sensors and pre-processes raw data |
+| **KALMAN** | Estimates drone state (angle, angular velocity, position) from sensor data — CPU-intensive |
+| **PARAM** | Reads and writes variables remotely via CRTP |
+| **LOG** | Streams variable values to the ground station via CRTP |
+| **MEM** | Reads and writes memory remotely via CRTP |
+| **STABILIZER** | Drives the entire flight-control pipeline at the highest application priority |
+| **SYSTEM** | Controls system initialization, self-test, and the worker loop |
+
+## Task priorities
+
+Higher numbers are higher priority. STABILIZER runs at priority 5, giving it preemptive access to CPU whenever sensor data is ready.
+
+```c
+// components/config/include/config.h
+// Task priority: the higher the number, the higher the priority.
+#define STABILIZER_TASK_PRI     5
+#define SENSORS_TASK_PRI        4
+#define ADC_TASK_PRI            3
+#define FLOW_TASK_PRI           3
+#define MULTIRANGER_TASK_PRI    3
+#define SYSTEM_TASK_PRI         2
+#define CRTP_TX_TASK_PRI        2
+#define CRTP_RX_TASK_PRI        2
+#define EXTRX_TASK_PRI          2
+#define ZRANGER_TASK_PRI        2
+#define ZRANGER2_TASK_PRI       2
+#define PROXIMITY_TASK_PRI      0
+#define PM_TASK_PRI             0
+#define WIFILINK_TASK_PRI       3
+#define UDP_TX_TASK_PRI         3
+#define UDP_RX_TASK_PRI         3
+
+// KALMAN priority differs by chip to avoid watchdog starvation
+#ifdef CONFIG_IDF_TARGET_ESP32
+  #define KALMAN_TASK_PRI         2
+  #define LOG_TASK_PRI            1
+  #define MEM_TASK_PRI            1
+  #define PARAM_TASK_PRI          1
+#else
+  #define KALMAN_TASK_PRI         1   // ESP32-S2: lower to free CPU
+  #define LOG_TASK_PRI            2
+  #define MEM_TASK_PRI            2
+  #define PARAM_TASK_PRI          2
+#endif
+```
+
+<Warning>
+On ESP32-S2 (single-core), the KALMAN task must be set to priority 1 or the task watchdog will trigger. ESP32 (dual-core) has enough compute headroom to run KALMAN at priority 2.
+</Warning>
+
+## Stack size configuration
+
+Stack sizes are defined as multiples of `configBASE_STACK_SIZE` in `components/config/include/config.h`, or overridden via `BASE_STACK_SIZE` in `menuconfig`.
+
+- **ESP32**: set `BASE_STACK_SIZE` to `2048` to avoid stack overflow on the larger code paths.
+- **ESP32-S2**: set `BASE_STACK_SIZE` to `1024` — the smaller address space requires tighter allocation.
+
+```c
+// Task stack sizes (multiples of configBASE_STACK_SIZE)
+#define SYSTEM_TASK_STACKSIZE         (4 * configBASE_STACK_SIZE)
+#define STABILIZER_TASK_STACKSIZE     (2 * configBASE_STACK_SIZE)
+#define SENSORS_TASK_STACKSIZE        (2 * configBASE_STACK_SIZE)
+#define KALMAN_TASK_STACKSIZE         (2 * configBASE_STACK_SIZE)  // defined in estimator_kalman
+#define CRTP_TX_TASK_STACKSIZE        (2 * configBASE_STACK_SIZE)
+#define CRTP_RX_TASK_STACKSIZE        (2 * configBASE_STACK_SIZE)
+#define LOG_TASK_STACKSIZE            (2 * configBASE_STACK_SIZE)
+#define PARAM_TASK_STACKSIZE          (2 * configBASE_STACK_SIZE)
+#define WIFILINK_TASK_STACKSIZE       (2 * configBASE_STACK_SIZE)
+#define UDP_TX_TASK_STACKSIZE         (2 * configBASE_STACK_SIZE)
+#define UDP_RX_TASK_STACKSIZE         (2 * configBASE_STACK_SIZE)
+#define PM_TASK_STACKSIZE             (2 * configBASE_STACK_SIZE)
+#define MEM_TASK_STACKSIZE            (1 * configBASE_STACK_SIZE)
+#define ADC_TASK_STACKSIZE            configBASE_STACK_SIZE
+```
+
+## The STABILIZER task pipeline
+
+After all modules pass self-test, the STABILIZER task spins in a tight 1 kHz loop (500 Hz when the Kalman estimator is active). Each iteration executes the full sensor-to-motor pipeline:
+
+1. **`sensorsWaitDataReady()`** — blocks until the IMU interrupt fires
+2. **`stateEstimator()`** — runs the active estimator (complementary or Kalman) to produce `state`
+3. **`commanderGetSetpoint()`** — reads the latest setpoint from the commander queue
+4. **`controller()`** — runs the active flight controller (PID, Mellinger, or INDI) to produce `control`
+5. **`powerDistribution()`** — converts roll/pitch/yaw/thrust to per-motor PWM signals
+
+```c
+// modules/src/stabilizer.c — inner loop (simplified)
+while (1) {
+    sensorsWaitDataReady();
+
+    stateEstimator(&state, &sensorData, &control, tick);
+    compressState();
+
+    commanderGetSetpoint(&setpoint, &state);
+    compressSetpoint();
+
+    sitAwUpdateSetpoint(&setpoint, &sensorData, &state);
+
+    controller(&control, &setpoint, &sensorData, &state, tick);
+
+    if (emergencyStop || (systemIsArmed() == false)) {
+        powerStop();
+    } else {
+        powerDistribution(&control);
+    }
+
+    calcSensorToOutputLatency(&sensorData);
+    tick++;
+}
+```
+
+The `inToOutLatency` variable, logged under `stabilizer.intToOut`, measures the microsecond latency from the sensor interrupt timestamp to the final motor output write. Use this to verify real-time performance on your hardware.

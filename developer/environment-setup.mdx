@@ -1,0 +1,136 @@
+---
+title: "Set up the ESP-Drone development environment"
+description: "Install ESP-IDF release/v5.0, clone the esp-drone repository, and verify your build environment on Linux, macOS, or Windows before flashing firmware."
+---
+
+ESP-Drone requires **ESP-IDF release/v5.0** specifically. Other IDF versions are not guaranteed to work. The steps below walk you through installing the toolchain, cloning the project, selecting your target chip, and flashing the firmware to a board.
+
+<Steps>
+
+<Step title="Install ESP-IDF release/v5.0">
+
+Follow the official ESP-IDF Getting Started guide for your operating system:
+[https://docs.espressif.com/projects/esp-idf/en/release-v5.0/esp32s2/get-started/index.html](https://docs.espressif.com/projects/esp-idf/en/release-v5.0/esp32s2/get-started/index.html)
+
+<Note>
+Complete all setup steps in the guide, including running the `install` script and sourcing the `export` script to populate `IDF_PATH` and add `idf.py` to your `PATH`.
+</Note>
+
+Verify the installation by building one of the bundled ESP-IDF example projects before continuing:
+
+```bash
+cd $IDF_PATH/examples/get-started/hello_world
+idf.py build
+```
+
+A successful build confirms the toolchain and Python environment are correctly configured.
+
+</Step>
+
+<Step title="Clone the esp-drone repository">
+
+```bash
+git clone https://github.com/espressif/esp-drone.git
+cd esp-drone
+```
+
+The project consists of three main layers:
+
+- **Flight control kernel** — ported from Crazyflie; includes the hardware abstraction layer and flight control modules.
+- **Hardware drivers** — organised by interface (`i2c_devices/`, `spi_devices/`, `general/`).
+- **Dependency libraries** — ESP-IDF built-in components plus the third-party `dsp_lib`.
+
+</Step>
+
+<Step title="Set the target hardware">
+
+Run `idf.py set-target` once per checkout to configure the build system for your board.
+
+<Tabs>
+  <Tab title="ESP32-S2">
+    Use this target for **ESP32-S2-Drone V1.2** and **ESPlane-V2-S2** (ESP32-S2) boards. Auto-selects `ESP32_S2_Drone_V1_2`:
+
+    ```bash
+    idf.py set-target esp32s2
+    ```
+  </Tab>
+  <Tab title="ESP32-S3">
+    Use this target for **ESP32-S2-Drone V1.2** boards with an ESP32-S3 module. Also auto-selects `ESP32_S2_Drone_V1_2`:
+
+    ```bash
+    idf.py set-target esp32s3
+    ```
+  </Tab>
+  <Tab title="ESP32">
+    Use this target for **ESPlane-FC-V1**. Auto-selects `ESPlane_FC_V1`:
+
+    ```bash
+    idf.py set-target esp32
+    ```
+  </Tab>
+</Tabs>
+
+<Info>
+Each target ships with a pre-configured defaults file: `sdkconfig.defaults` (shared), `sdkconfig.defaults.esp32s2`, and `sdkconfig.defaults.esp32s3`. ESP-IDF merges these automatically when you run `idf.py build` after calling `set-target`.
+
+Key differences between targets:
+- ESP32-S2 is single-core (`FREERTOS_UNICORE=y`); ESP32-S3 is dual-core (`FREERTOS_UNICORE=n`).
+- Both S2 and S3 run at 240 MHz.
+- ESP32 is dual-core but has less RAM — raise `BASE_STACK_SIZE` to avoid stack overflows.
+</Info>
+
+</Step>
+
+<Step title="(Optional) Adjust build configuration">
+
+Run `menuconfig` to inspect or change advanced settings before building:
+
+```bash
+idf.py menuconfig
+```
+
+Navigate to **ESPDrone Config** → **motors config** to select the motor type (716 or 720).
+
+Other settings worth checking:
+
+| Config symbol | ESP32 default | ESP32-S2 default | Notes |
+|---|---|---|---|
+| `BASE_STACK_SIZE` | 1024 | 512 | Increase to 2048 on ESP32 if you see stack overflows |
+| `KALMAN_TASK_PRI` | 2 | 1 | Pre-set per-target; lower on ESP32-S2 to avoid watchdog |
+| `FREERTOS_UNICORE` | n | y | Single-core mode for S2 |
+
+<Tip>
+If you see watchdog resets on ESP32-S2 during Kalman filter execution, verify `KALMAN_TASK_PRI` is set to `1` (not `2`) in `menuconfig`. On ESP32, the source recommends raising `BASE_STACK_SIZE` to `2048` to prevent stack overflow on deeper code paths.
+</Tip>
+
+</Step>
+
+<Step title="Build, flash, and monitor">
+
+Build the firmware:
+
+```bash
+idf.py build
+```
+
+Flash to your board (replace `/dev/ttyUSB0` with your serial port):
+
+```bash
+idf.py -p /dev/ttyUSB0 flash
+```
+
+Open the serial monitor to verify boot output:
+
+```bash
+idf.py -p /dev/ttyUSB0 monitor
+```
+
+Press `Ctrl-]` to exit the monitor.
+
+<Warning>
+Ensure the board is in download/flash mode before running `flash`. On most ESP-Drone boards, hold the BOOT button while pressing RESET to enter download mode.
+</Warning>
+
+</Step>
+
+</Steps>
